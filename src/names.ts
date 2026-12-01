@@ -5,18 +5,21 @@ const BLOCKED = new Set([
   "merde", "nique", "ntm", "fdp", "batard", "negro", "negre", "nazi", "hitler", "bite", "couille", "couilles",
 ]);
 
-export function cleanPseudo(raw: unknown): string {
+/** Texte libre nettoyé : caractères invisibles retirés, longueur bornée, vide si un mot interdit apparaît. */
+export function cleanText(raw: unknown, max = 16): string {
   if (typeof raw !== "string") return "";
   const text = raw
     .normalize("NFC")
     .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff<>&"]/g, "")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 16)
+    .slice(0, max)
     .trim();
   const words = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z0-9]+/);
   return words.some((w) => BLOCKED.has(w)) ? "" : text;
 }
+
+export const cleanPseudo = (raw: unknown): string => cleanText(raw, 16);
 
 export const GAME_CAPS: Record<string, number> = {
   dates: 5000, escape: 7000, snake: 6000, clic: 12000,

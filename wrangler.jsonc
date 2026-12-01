@@ -9,11 +9,13 @@
     "bindings": [
       { "name": "ROOMS", "class_name": "Room" },
       { "name": "DSCG_SALONS", "class_name": "DscgSalon" },
-      { "name": "DSCG_RECORDS", "class_name": "DscgRecords" }
+      { "name": "DSCG_RECORDS", "class_name": "DscgRecords" },
+      { "name": "TOILE_SALONS", "class_name": "ToileSalon" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Room"] },
-    { "tag": "v2", "new_sqlite_classes": ["DscgSalon", "DscgRecords"] }
+    { "tag": "v2", "new_sqlite_classes": ["DscgSalon", "DscgRecords"] },
+    { "tag": "v3", "new_sqlite_classes": ["ToileSalon"] }
   ]
 }
