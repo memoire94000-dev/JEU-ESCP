@@ -6,6 +6,25 @@
   const qs = new URLSearchParams(location.search);
   const LETTERS = "ABCDE";
   const MAX_LINKS = 8;
+  const LEVELS = ["Facile", "Moyen", "Difficile", "Pro"];
+  const LEVEL_NOTE = ["Pour commencer", "Pour les habitués", "Pour les costauds", "Pour les experts"];
+  /* Facile : notions de base ; Moyen : base et intermédiaires ; Difficile : intermédiaires et avancées ; Pro : avancées et expertes */
+  const LV_RANGE = [[0, 0], [0, 1], [1, 2], [2, 3]];
+  const gap = (l, lv) => { const [lo, hi] = LV_RANGE[lv]; return l < lo ? lo - l : l > hi ? l - hi : 0; };
+  /* Mélange, en plaçant d'abord ce qui appartient au niveau, puis ce qui en est le plus proche */
+  const byLevel = (items, lv, getL) => shuffle(items, Math.random).sort((a, b) => gap(getL(a), lv) - gap(getL(b), lv));
+  const RELOU_LV = [
+    { links: 8, dur: 180, hide: false, rule: "Mots de base, jusqu'à 8 liens, 3 minutes pour écrire." },
+    { links: 6, dur: 120, hide: false, rule: "Mots de base et intermédiaires, jusqu'à 6 liens, 2 minutes." },
+    { links: 4, dur: 120, hide: false, rule: "Mots intermédiaires et avancés, 4 liens au maximum, 2 minutes." },
+    { links: 3, dur: 90, hide: true, rule: "Mots experts, 3 liens au maximum, 1 min 30, définition cachée pendant l'écriture." },
+  ];
+  const FIL_LV = [
+    { n: 6, learn: 180, quiz: 150, nopt: 3, qsec: 0, rule: "Fiches de base, 3 propositions par question, pas de chrono par question." },
+    { n: 10, learn: 180, quiz: 150, nopt: 4, qsec: 0, rule: "Fiches de base et intermédiaires, 4 propositions, pas de chrono par question." },
+    { n: 10, learn: 120, quiz: 150, nopt: 4, qsec: 15, rule: "Fiches intermédiaires et avancées, 4 propositions, 15 secondes par question." },
+    { n: 15, learn: 180, quiz: 150, nopt: 4, qsec: 8, rule: "Fiches avancées et expertes, 4 propositions, 8 secondes par question." },
+  ];
 
   /* Typographie française sur tout le texte affiché */
   const APOS = String.fromCharCode(0x2019), NBSP = String.fromCharCode(0xa0);
@@ -184,19 +203,19 @@
   }
 
   /* ---------- QCM du Fil de l'araignée ---------- */
-  function buildQuestions(cards, seed) {
-    const r = rng(seed), list = [];
-    cards.forEach((ci) => { const c = D.fil[ci]; if (c) c.q.forEach((q) => list.push({ q: q.q, a: q.a, opts: [q.a, ...q.o] })); });
+  function buildQuestions(cards, seed, nopt) {
+    const r = rng(seed), list = [], k = Math.max(1, (nopt || 4) - 1);
+    cards.forEach((ci) => { const c = D.fil[ci]; if (c) c.q.forEach((q) => list.push({ q: q.q, a: q.a, opts: [q.a, ...q.o.slice(q.o.length - k)] })); });
     return shuffle(list, r).map((q) => ({ ...q, opts: shuffle(q.opts, r) }));
   }
-  /* opts : endsAt (heure serveur, facultatif), onReport(state), onEnd(state) */
+  /* opts : endsAt (heure serveur, facultatif), qsec (secondes par question, 0 = libre), onReport(state), onEnd(state) */
   function runQuiz(el, questions, opts) {
     const st = { i: 0, cur: 0, best: 0, good: 0, n: 0, done: false };
-    let stopped = false, timer = 0, clock = 0;
+    let stopped = false, timer = 0, clock = 0, qTimer = 0;
     function end() {
       if (st.done) return;
       st.done = true;
-      clearTimeout(timer); clearInterval(clock);
+      clearTimeout(timer); clearTimeout(qTimer); clearInterval(clock);
       opts.onEnd(st);
     }
     function draw() {
@@ -205,15 +224,24 @@
       const q = questions[st.i];
       const one = q.opts.some((o) => o.length > 30);
       el.innerHTML = `<div class="hud"><span class="st">Série <b>${st.cur}</b></span><span>Record <b>${st.best}</b></span><span><b>${st.good}</b>/${st.n}</span>${opts.endsAt ? `<span><b data-until="${opts.endsAt}">${fmt(secsLeft(opts.endsAt))}</b></span>` : `<span>${st.i + 1}/${questions.length}</span>`}</div>
+        ${opts.qsec ? `<div class="tbar" style="--accent:var(--amber)"><i id="qt"></i></div>` : ""}
         <div class="q" style="--accent:var(--green)">${esc(q.q)}</div>
         <div class="opts ${one ? "one" : ""}">${q.opts.map((o, k) => `<button class="opt" data-k="${k}">${esc(o)}</button>`).join("")}</div>
         <div class="fb" id="fb"></div>`;
       el.querySelectorAll(".opt").forEach((b) => { b.onclick = () => answer(b, q); });
+      if (opts.qsec) {
+        const bar = el.querySelector("#qt");
+        requestAnimationFrame(() => requestAnimationFrame(() => { bar.style.transition = `width ${opts.qsec}s linear`; bar.style.width = "0%"; }));
+        qTimer = setTimeout(() => answer(null, q), opts.qsec * 1000);
+      }
     }
     function answer(b, q) {
       if (st.done || el.querySelector(".opt[disabled]")) return;
+      clearTimeout(qTimer);
+      const bar = el.querySelector("#qt");
+      if (bar) { bar.style.width = getComputedStyle(bar).width; bar.style.transition = "none"; }
       el.querySelectorAll(".opt").forEach((x) => { x.disabled = true; });
-      const ok = q.opts[+b.dataset.k] === q.a;
+      const ok = !!b && q.opts[+b.dataset.k] === q.a;
       st.n++;
       const fb = el.querySelector("#fb");
       if (ok) {
@@ -223,9 +251,11 @@
       } else {
         const lost = st.cur;
         st.cur = 0;
-        b.classList.add("bad"); Sfx.ko();
+        if (b) b.classList.add("bad");
+        Sfx.ko();
         el.querySelectorAll(".opt").forEach((x) => { if (q.opts[+x.dataset.k] === q.a) x.classList.add("ok"); });
-        fb.className = "fb ko"; fb.textContent = lost > 1 ? `Raté : ta série de ${lost} repart à zéro.` : "Raté : la bonne réponse est en vert.";
+        const why = b ? "Raté" : "Temps écoulé";
+        fb.className = "fb ko"; fb.textContent = lost > 1 ? `${why} : ta série de ${lost} repart à zéro.` : `${why} : la bonne réponse est en vert.`;
       }
       st.i++;
       opts.onReport(st);
@@ -233,7 +263,7 @@
     }
     if (opts.endsAt) clock = setInterval(() => { if (serverNow() >= opts.endsAt) end(); }, 250);
     draw();
-    return { stop() { stopped = true; clearTimeout(timer); clearInterval(clock); }, state: st };
+    return { stop() { stopped = true; clearTimeout(timer); clearTimeout(qTimer); clearInterval(clock); }, state: st };
   }
 
   /* ---------- Accueil ---------- */
@@ -316,17 +346,18 @@
     }
 
     function writer(v, c) {
+      const max = v.maxLinks || MAX_LINKS;
       view(`<div class="wrap narrow">${header(homeBtn)}
-        <div class="badge" style="align-self:flex-start">Le Relou · manche ${v.round}</div>
+        <div class="badge" style="align-self:flex-start">Le Relou · ${LEVELS[v.level]} · manche ${v.round}</div>
         <div class="startw"><div class="lbl">Mot de départ</div><div class="m">${esc(v.start)}</div></div>
         <div class="down" aria-hidden="true">↓</div>
         <div class="links" id="links"></div>
         <button class="link" id="add" style="align-self:flex-start">+ Ajouter un lien</button>
         <div class="down" aria-hidden="true">↓</div>
-        <div class="target"><div class="lbl">Mot à retenir</div><div class="m">${esc(v.target.m)}</div><div class="d">${esc(v.target.d)}</div></div>
+        ${targetHtml(v.target, v.hideDef)}
         <button class="btn primary big" id="send">Envoyer ma chaîne</button>
         <div class="err small" id="msg" role="alert"></div>
-        <p class="muted small">Chaque lien doit faire penser au suivant, jusqu'au mot à retenir. Les cinq premières chaînes envoyées passent au vote.</p>
+        <p class="muted small">Chaque lien doit faire penser au suivant, jusqu'au mot à retenir : ${max} lien${max > 1 ? "s" : ""} au maximum. Les cinq premières chaînes envoyées passent au vote.</p>
         <div class="hud"><span>Chaînes reçues <b id="nf">${v.nFinal}</b>/5</span><span><b data-until="${v.endsAt}">${fmt(secsLeft(v.endsAt))}</b></span></div>
         ${footer}</div>`);
       const box = document.getElementById("links");
@@ -334,10 +365,10 @@
         box.innerHTML = draft.map((d, i) => `<div class="lk"><span class="n">${i + 1}</span><input class="field" data-i="${i}" maxlength="40" autocomplete="off" placeholder="Lien ${i + 1}" aria-label="Lien ${i + 1}" value="${esc(d)}"><button data-x="${i}" aria-label="Retirer le lien ${i + 1}" ${draft.length === 1 ? "disabled" : ""}>×</button></div>`).join("");
         box.querySelectorAll("input").forEach((inp) => {
           inp.oninput = () => { draft[+inp.dataset.i] = inp.value; };
-          inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); if (draft.length < MAX_LINKS && +inp.dataset.i === draft.length - 1 && inp.value.trim()) add(); } };
+          inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); if (draft.length < max && +inp.dataset.i === draft.length - 1 && inp.value.trim()) add(); } };
         });
         box.querySelectorAll("button").forEach((b) => { b.onclick = () => { draft.splice(+b.dataset.x, 1); if (!draft.length) draft = [""]; drawLinks(); }; });
-        document.getElementById("add").style.display = draft.length >= MAX_LINKS ? "none" : "";
+        document.getElementById("add").style.display = draft.length >= max ? "none" : "";
       }
       function add() { draft.push(""); drawLinks(); const all = box.querySelectorAll("input"); all[all.length - 1].focus(); }
       document.getElementById("add").onclick = add;
@@ -379,7 +410,7 @@
 
     function learner(v) {
       view(`<div class="wrap narrow">${header(homeBtn)}
-        <div class="badge" style="align-self:flex-start">Le Fil de l'araignée · à retenir</div>
+        <div class="badge" style="align-self:flex-start">Le Fil de l'araignée · ${LEVELS[v.level]} · à retenir</div>
         <div id="br" style="display:flex;flex-direction:column;gap:12px"></div>
         <div class="hud"><span>Le QCM commence dans</span><span><b data-until="${v.endsAt}">${fmt(secsLeft(v.endsAt))}</b></span></div>
         <p class="muted small">Fais défiler les fiches et retiens surtout les liens : ce sont eux qui tomberont au QCM, avec des pièges.</p>
@@ -390,8 +421,9 @@
     function startQuiz(v) {
       quizRound = v.round;
       view(`<div class="wrap narrow" style="flex:1">${header("")}<div id="stage" style="display:flex;flex-direction:column;gap:14px;flex:1"></div></div>`);
-      quiz = runQuiz(document.getElementById("stage"), buildQuestions(v.cards, v.seed), {
+      quiz = runQuiz(document.getElementById("stage"), buildQuestions(v.cards, v.seed, v.nopt), {
         endsAt: v.endsAt,
+        qsec: v.qsec,
         onReport: (st) => report(st, v),
         onEnd: (st) => {
           report(st, v);
@@ -405,13 +437,13 @@
       const mine = v.mine;
       if (v.lastGame === "relou") {
         const win = (v.last || []).filter((r) => r.rank === 1 && r.votes > 0);
-        say(`<div class="badge">Le Relou · résultats</div>
+        say(`<div class="badge">Le Relou · ${LEVELS[v.level]} · résultats</div>
           ${mine ? `<div class="resultN">${ordinal(mine.rank)}</div><div style="font-weight:700">${esc(mine.label)}</div><div class="muted">+${mine.points} points au classement général</div>` : `<h2 class="hello">Vote terminé</h2>`}
           ${win.length ? `<div class="panel" style="width:100%;text-align:left"><h2>Chaîne gagnante${win.length > 1 ? "s" : ""}</h2>${win.map((r) => `<div class="who muted small">${esc(r.pseudo)} · ${esc(r.label)}</div>${chainHtml(v.start, r.steps, v.target.m)}`).join("")}</div>` : ""}
           <div class="target" style="width:100%;text-align:left"><div class="lbl">Mot à retenir</div><div class="m">${esc(v.target.m)}</div><div class="d">${esc(v.target.d)}</div></div>
           <div class="muted">Prochaine manche bientôt.</div>`);
       } else {
-        say(`<div class="badge">Le Fil de l'araignée · résultats</div>
+        say(`<div class="badge">Le Fil de l'araignée · ${LEVELS[v.level]} · résultats</div>
           ${mine ? `<div class="resultN">${ordinal(mine.rank)}</div><div style="font-weight:700">sur ${v.last.length}</div><div class="muted">${esc(mine.label)}</div><div class="muted">+${mine.points} points au classement général</div>` : `<h2 class="hello">Manche terminée</h2>`}
           <div class="muted">Prochaine manche bientôt.</div>`);
       }
@@ -440,7 +472,7 @@
           const nf = document.getElementById("nf");
           if (nf) nf.textContent = v.nFinal;
         } else {
-          once("sent" + v.round, () => say(`<div class="badge">Le Relou · manche ${v.round}</div><h2 class="hello">Chaîne envoyée !</h2>${chainHtml(v.start, v.me.steps || [], v.target.m)}<p class="muted">${v.me.chain === "final" ? "Elle fait partie des chaînes qui passeront au vote." : "Les cinq places étaient déjà prises, mais tu pourras voter."}</p><div class="dots" id="dots"></div>`));
+          once("sent" + v.round, () => say(`<div class="badge">Le Relou · ${LEVELS[v.level]} · manche ${v.round}</div><h2 class="hello">Chaîne envoyée !</h2>${chainHtml(v.start, v.me.steps || [], v.target.m)}<p class="muted">${v.me.chain === "final" ? "Elle fait partie des chaînes qui passeront au vote." : "Les cinq places étaient déjà prises, mais tu pourras voter."}</p><div class="dots" id="dots"></div>`));
           const dots = document.getElementById("dots");
           if (dots) dots.innerHTML = Array.from({ length: 5 }, (_, i) => `<i class="${i < v.nFinal ? "on" : ""}"></i>`).join("");
         }
@@ -450,7 +482,7 @@
       } else if (ph === "learn") {
         once("learn" + v.round, () => learner(v));
       } else if (ph === "countdown") {
-        once("cd" + v.round, () => say(`<div class="badge" style="color:var(--green)">Le Fil de l'araignée · QCM</div><div class="count" data-count="${v.startAt}">${Math.max(1, Math.ceil(secsLeft(v.startAt)))}</div><div class="muted">Une erreur, et ta série repart à zéro.</div>`));
+        once("cd" + v.round, () => say(`<div class="badge" style="color:var(--green)">Le Fil de l'araignée · ${LEVELS[v.level]}</div><div class="count" data-count="${v.startAt}">${Math.max(1, Math.ceil(secsLeft(v.startAt)))}</div><div class="muted">${v.qsec ? `${v.qsec} secondes par question. ` : ""}Une erreur, et ta série repart à zéro.</div>`));
       } else if (ph === "quiz") {
         if (v.me.score && v.me.score.done) once("qdone" + v.round, () => say(`<h2 class="hello">Terminé</h2><p class="muted">Regarde le grand écran : le classement arrive.</p>`));
         else if (quizRound !== v.round && shown !== "qdone" + v.round) { shown = "quiz" + v.round; startQuiz(v); }
@@ -476,20 +508,22 @@
   function newCode() { let c = ""; for (let i = 0; i < 5; i++) c += CHARS[Math.floor(Math.random() * CHARS.length)]; return c; }
   const THEMES_RELOU = [["all", "Tous les thèmes"], ["ana", "Anatomie"], ["bio", "Biologie cellulaire"], ["img", "Imagerie"], ["voc", "Vocabulaire médical"]];
   const THEMES_FIL = [["mix", "Les deux"], ["ana", "Anatomie"], ["bio", "Biologie cellulaire"]];
-  const H = { key: "", game: "relou", th: "all", target: null, start: "", dur: 120, fth: "mix", n: 10, learn: 180, quiz: 150, used: new Set(), usedCards: new Set() };
+  const H = { key: "", game: "relou", rlv: 1, th: "all", target: null, start: "", dur: 120, links: 6, hide: false, flv: 1, fth: "mix", n: 10, learn: 180, quiz: 150, nopt: 4, qsec: 0, used: new Set(), usedCards: new Set() };
 
   function drawTarget() {
-    const pool = D.cibles.filter((c) => H.th === "all" || c.th === H.th);
-    let fresh = pool.filter((c) => !H.used.has(c.m) && (!H.target || c.m !== H.target.m));
-    if (!fresh.length) fresh = pool.filter((c) => !H.target || c.m !== H.target.m);
-    H.target = anyOf(fresh.length ? fresh : pool);
+    const pool = D.cibles.filter((c) => (H.th === "all" || c.th === H.th) && (!H.target || c.m !== H.target.m));
+    const order = byLevel(pool, H.rlv, (c) => c.l);
+    const fresh = order.filter((c) => !H.used.has(c.m));
+    const list = fresh.length ? fresh : order;
+    const best = gap(list[0].l, H.rlv);
+    H.target = anyOf(list.filter((c) => gap(c.l, H.rlv) === best));
   }
   function drawStart() { const pool = D.departs.filter((d) => d !== H.start); H.start = anyOf(pool); }
   function drawCards() {
     const idx = D.fil.map((c, i) => i).filter((i) => H.fth === "mix" || D.fil[i].th === H.fth);
-    const fresh = idx.filter((i) => !H.usedCards.has(i));
+    const fresh = idx.filter((i) => !H.usedCards.has(i) && gap(D.fil[i].l, H.flv) === 0);
     const pick = shuffle(fresh, Math.random).slice(0, H.n);
-    if (pick.length < H.n) pick.push(...shuffle(idx.filter((i) => !pick.includes(i)), Math.random).slice(0, H.n - pick.length));
+    if (pick.length < H.n) pick.push(...byLevel(idx.filter((i) => !pick.includes(i)), H.flv, (i) => D.fil[i].l).slice(0, H.n - pick.length));
     return pick;
   }
 
@@ -518,12 +552,21 @@
   function segHtml(id, list, on) {
     return `<div class="seg" id="${id}">${list.map(([k, l]) => `<button data-k="${k}" class="${String(k) === String(on) ? "on" : ""}">${esc(l)}</button>`).join("")}</div>`;
   }
+  function levelHtml(id, on, accent) {
+    return `<div class="levels" id="${id}" style="grid-template-columns:repeat(4,minmax(0,1fr));--accent:${accent}">${LEVELS.map((l, i) => `<button class="level ${i === on ? "on" : ""}" data-l="${i}" style="min-height:64px">${l}<small>${LEVEL_NOTE[i]}</small></button>`).join("")}</div>`;
+  }
+  function bindLevels(id, fn) {
+    app.querySelectorAll(`#${id} button`).forEach((b) => {
+      b.onclick = () => { app.querySelectorAll(`#${id} button`).forEach((x) => x.classList.toggle("on", x === b)); fn(+b.dataset.l); };
+    });
+  }
+  const targetHtml = (t, hidden) => `<div class="target"><div class="lbl">Mot à retenir</div><div class="m">${esc(t.m)}</div><div class="d">${hidden ? "Mode Pro : la définition reste cachée jusqu'au vote." : esc(t.d)}</div></div>`;
   function bindSeg(id, fn) {
     app.querySelectorAll(`#${id} button`).forEach((b) => {
       b.onclick = () => { app.querySelectorAll(`#${id} button`).forEach((x) => x.classList.toggle("on", x === b)); fn(b.dataset.k); };
     });
   }
-  const liveHead = (v, code, title, color, timer) => `<div class="live-head"><div><div class="muted" style="font-weight:700">Manche ${v.round} · code ${esc(code)} · <span id="cnt">${v.count}</span> joueurs</div><h2 style="font-size:clamp(30px,4vw,48px);color:${color}">${title}</h2></div><div class="big-time">${timer}</div></div>`;
+  const liveHead = (v, code, title, color, timer) => `<div class="live-head"><div><div class="muted" style="font-weight:700">Manche ${v.round} · ${LEVELS[v.level]} · code ${esc(code)} · <span id="cnt">${v.count}</span> joueurs</div><h2 style="font-size:clamp(30px,4vw,48px);color:${color}">${title}</h2></div><div class="big-time">${timer}</div></div>`;
   function generalTable(v) {
     const g = v.general || [];
     return `<div class="panel"><h2>Classement général</h2>${g.length ? `<table class="rank"><tr><th>#</th><th>Pseudo</th><th class="r">Points</th></tr>${g.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.pseudo)}</td><td class="r">${r.total}</td></tr>`).join("")}</table>` : `<span class="empty">Aucun point pour l'instant.</span>`}</div>`;
@@ -556,27 +599,31 @@
       function drawCfg() {
         app.querySelectorAll("#tg button").forEach((b) => b.classList.toggle("on", b.dataset.g === H.game));
         if (H.game === "relou") {
-          cfg.innerHTML = `<div class="setrow"><h3>Thème du mot à retenir</h3>${segHtml("sth", THEMES_RELOU, H.th)}</div>
+          cfg.innerHTML = `<div class="setrow"><h3>Niveau</h3>${levelHtml("rlv", H.rlv, "var(--violet)")}<p class="muted small">${esc(RELOU_LV[H.rlv].rule)}</p></div>
+            <div class="setrow"><h3>Thème du mot à retenir</h3>${segHtml("sth", THEMES_RELOU, H.th)}</div>
             <div class="pair">
               <div class="startw"><div class="lbl">Mot de départ</div><div class="m">${esc(H.start)}</div><div class="rr"><button class="link" id="rs">Autre mot de départ</button></div></div>
               <div class="target"><div class="lbl">Mot à retenir</div><div class="m">${esc(H.target.m)}</div><div class="d">${esc(H.target.d)}</div><div class="rr"><button class="link" id="rt">Autre mot à retenir</button></div></div>
             </div>
-            <div class="setrow"><h3>Temps pour écrire les chaînes</h3>${segHtml("sdur", [[60, "1 min"], [120, "2 min"], [180, "3 min"], [300, "5 min"]], H.dur)}</div>
+            <div class="setrow"><h3>Temps pour écrire les chaînes</h3>${segHtml("sdur", [[60, "1 min"], [90, "1 min 30"], [120, "2 min"], [180, "3 min"], [300, "5 min"]], H.dur)}</div>
             <button class="btn primary big" id="go" style="--accent:var(--violet)">Lancer le Relou</button>`;
+          bindLevels("rlv", (l) => { H.rlv = l; Object.assign(H, { dur: RELOU_LV[l].dur, links: RELOU_LV[l].links, hide: RELOU_LV[l].hide }); drawTarget(); drawCfg(); });
           bindSeg("sth", (k) => { H.th = k; drawTarget(); drawCfg(); });
           bindSeg("sdur", (k) => { H.dur = +k; });
           document.getElementById("rs").onclick = () => { drawStart(); drawCfg(); };
           document.getElementById("rt").onclick = () => { drawTarget(); drawCfg(); };
           document.getElementById("go").onclick = () => {
             H.used.add(H.target.m);
-            c.send({ t: "start", game: "relou", target: H.target, start: H.start, dur: H.dur });
+            c.send({ t: "start", game: "relou", target: H.target, start: H.start, dur: H.dur, level: H.rlv, maxLinks: H.links, hideDef: H.hide });
           };
         } else {
-          cfg.innerHTML = `<div class="setrow"><h3>Thème des fiches</h3>${segHtml("fth", THEMES_FIL, H.fth)}</div>
+          cfg.innerHTML = `<div class="setrow"><h3>Niveau</h3>${levelHtml("flv", H.flv, "var(--green)")}<p class="muted small">${esc(FIL_LV[H.flv].rule)}</p></div>
+            <div class="setrow"><h3>Thème des fiches</h3>${segHtml("fth", THEMES_FIL, H.fth)}</div>
             <div class="setrow"><h3>Nombre de fiches à apprendre</h3>${segHtml("fn", [[6, "6 fiches"], [10, "10 fiches"], [15, "15 fiches"]], H.n)}</div>
             <div class="setrow"><h3>Temps pour apprendre</h3>${segHtml("fl", [[120, "2 min"], [180, "3 min"], [300, "5 min"], [480, "8 min"]], H.learn)}</div>
             <div class="setrow"><h3>Durée du QCM</h3>${segHtml("fq", [[90, "1 min 30"], [150, "2 min 30"], [240, "4 min"]], H.quiz)}</div>
             <button class="btn primary big" id="go" style="--accent:var(--green)">Lancer le Fil de l'araignée</button>`;
+          bindLevels("flv", (l) => { H.flv = l; const L = FIL_LV[l]; Object.assign(H, { n: L.n, learn: L.learn, quiz: L.quiz, nopt: L.nopt, qsec: L.qsec }); drawCfg(); });
           bindSeg("fth", (k) => { H.fth = k; });
           bindSeg("fn", (k) => { H.n = +k; });
           bindSeg("fl", (k) => { H.learn = +k; });
@@ -584,7 +631,7 @@
           document.getElementById("go").onclick = () => {
             const cards = drawCards();
             cards.forEach((i) => H.usedCards.add(i));
-            c.send({ t: "start", game: "fil", cards, th: H.fth, learn: H.learn, quiz: H.quiz });
+            c.send({ t: "start", game: "fil", cards, th: H.fth, learn: H.learn, quiz: H.quiz, level: H.flv, nopt: H.nopt, qsec: H.qsec });
           };
         }
       }
@@ -600,7 +647,7 @@
         ${liveHead(v, code, "Le Relou", "var(--violet)", `<span data-until="${v.endsAt}">${fmt(secsLeft(v.endsAt))}</span>`)}
         <div class="pair">
           <div class="startw"><div class="lbl">Mot de départ</div><div class="m">${esc(v.start)}</div></div>
-          <div class="target"><div class="lbl">Mot à retenir</div><div class="m">${esc(v.target.m)}</div><div class="d">${esc(v.target.d)}</div></div>
+          ${targetHtml(v.target, v.hideDef)}
         </div>
         <div class="panel" style="align-items:center;text-align:center">
           <h2>Reliez les deux mots par une chaîne de liens, sur votre téléphone</h2>
@@ -649,7 +696,7 @@
       const last = v.last || [];
       if (v.lastGame === "relou") {
         view(`<div class="wrap wide" style="--accent:var(--violet)">${header(homeBtn)}
-          <div class="live-head"><h2 style="font-size:clamp(30px,4vw,48px)">Le Relou : résultats</h2><button class="btn primary big" id="nxt">Manche suivante</button></div>
+          <div class="live-head"><h2 style="font-size:clamp(30px,4vw,48px)">Le Relou · ${LEVELS[v.level]} : résultats</h2><button class="btn primary big" id="nxt">Manche suivante</button></div>
           <div class="vgrid">${last.length ? last.map((r) => `<div class="vhost ${r.rank === 1 && r.votes > 0 ? "win" : ""}"><span class="let">${r.rank}</span><div style="display:flex;flex-direction:column;gap:6px;min-width:0"><div style="font-weight:800">${esc(r.pseudo)}</div>${chainHtml(v.start, r.steps, v.target.m)}</div><span class="vn">${esc(r.label)}</span></div>`).join("") : `<div class="panel"><span class="empty">Aucune chaîne n'a été envoyée.</span></div>`}</div>
           <div class="host" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))">
             <div class="target"><div class="lbl">Mot à retenir</div><div class="m">${esc(v.target.m)}</div><div class="d">${esc(v.target.d)}</div></div>
@@ -659,7 +706,7 @@ ${footer}</div>`);
       } else {
         const pod = [last[1], last[0], last[2]], cls = ["p2", "p1", "p3"], numb = [2, 1, 3];
         view(`<div class="wrap wide" style="--accent:var(--green)">${header(homeBtn)}
-          <div class="live-head"><h2 style="font-size:clamp(30px,4vw,48px)">Le Fil de l'araignée : résultats</h2><button class="btn primary big" id="nxt">Manche suivante</button></div>
+          <div class="live-head"><h2 style="font-size:clamp(30px,4vw,48px)">Le Fil de l'araignée · ${LEVELS[v.level]} : résultats</h2><button class="btn primary big" id="nxt">Manche suivante</button></div>
           <div class="podium" style="max-width:760px;width:100%;margin:0 auto">${pod.map((p, i) => p ? `<div class="pod ${cls[i]}"><div class="n">${numb[i]}</div><div class="p">${esc(p.pseudo)}</div><div class="small">${esc(p.label)}</div></div>` : `<div class="pod" style="background:transparent"></div>`).join("")}</div>
           <div class="host" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))">
             <div class="panel"><h2>Cette manche</h2>${last.length ? `<table class="rank"><tr><th>#</th><th>Pseudo</th><th>Résultat</th><th class="r">Pts</th></tr>${last.map((r) => `<tr><td>${r.rank}</td><td>${esc(r.pseudo)}</td><td>${esc(r.label)}</td><td class="r">+${r.points}</td></tr>`).join("")}</table>` : `<span class="empty">Personne n'a répondu.</span>`}</div>
@@ -720,31 +767,39 @@ ${footer}</div>`);
   }
 
   /* ---------- Entraînement seul ---------- */
-  const soloKey = (th, n) => `toile:best:${th}:${n}`;
+  const soloKey = (S) => `toile:best:${S.lv}:${S.th}:${S.n}`;
   function soloSetup() {
     leave();
     setUrl("solo");
-    const S = { th: store.get("toile:th", "mix"), n: +store.get("toile:n", "10") || 10 };
+    const S = { th: store.get("toile:th", "mix"), n: +store.get("toile:n", "10") || 10, lv: Math.min(3, Math.max(0, +store.get("toile:lv", "1") || 0)) };
     view(`<div class="wrap narrow">${header(homeBtn)}
       <h2 class="hello">Le Fil de l'araignée en solo</h2>
       <p class="muted">Apprends les fiches à ton rythme, puis réponds au QCM. Ton but : la plus longue série de bonnes réponses d'affilée.</p>
+      <div class="setrow"><h3>Niveau</h3>${levelHtml("slv", S.lv, "var(--green)")}<p class="muted small" id="slr">${esc(FIL_LV[S.lv].rule)}</p></div>
       <div class="setrow"><h3>Thème</h3>${segHtml("sth", THEMES_FIL, S.th)}</div>
       <div class="setrow"><h3>Nombre de fiches</h3>${segHtml("sn", [[6, "6 fiches"], [10, "10 fiches"], [15, "15 fiches"]], S.n)}</div>
       <div class="note" id="rec"></div>
       <button class="btn primary big" id="go" style="--accent:var(--green)">Commencer</button>
       ${footer}</div>`);
-    const rec = () => { const b = +store.get(soloKey(S.th, S.n), "0"); document.getElementById("rec").textContent = b ? `Ton record ici : série de ${b}` : "Pas encore de record ici."; };
+    const rec = () => { const b = +store.get(soloKey(S), "0"); document.getElementById("rec").textContent = b ? `Ton record ici : série de ${b}` : "Pas encore de record ici."; };
+    bindLevels("slv", (l) => {
+      S.lv = l; S.n = FIL_LV[l].n;
+      store.set("toile:lv", String(l)); store.set("toile:n", String(S.n));
+      app.querySelectorAll("#sn button").forEach((x) => x.classList.toggle("on", +x.dataset.k === S.n));
+      document.getElementById("slr").textContent = FIL_LV[l].rule;
+      rec();
+    });
     bindSeg("sth", (k) => { S.th = k; store.set("toile:th", k); rec(); });
     bindSeg("sn", (k) => { S.n = +k; store.set("toile:n", k); rec(); });
     rec();
     document.getElementById("go").onclick = () => {
       const idx = D.fil.map((c, i) => i).filter((i) => S.th === "mix" || D.fil[i].th === S.th);
-      soloLearn(S, shuffle(idx, Math.random).slice(0, S.n));
+      soloLearn(S, byLevel(idx, S.lv, (i) => D.fil[i].l).slice(0, S.n));
     };
   }
   function soloLearn(S, cards) {
     view(`<div class="wrap narrow">${header(homeBtn)}
-      <div class="badge" style="align-self:flex-start">À retenir · ${cards.length} fiches</div>
+      <div class="badge" style="align-self:flex-start">${LEVELS[S.lv]} · ${cards.length} fiches à retenir</div>
       <div id="br" style="display:flex;flex-direction:column;gap:12px"></div>
       <button class="btn primary big" id="go" style="--accent:var(--green)">Je suis prêt : place au QCM</button>
       ${footer}</div>`);
@@ -753,14 +808,15 @@ ${footer}</div>`);
   }
   function soloQuiz(S, cards) {
     view(`<div class="wrap narrow" style="flex:1">${header(homeBtn)}<div id="stage" style="display:flex;flex-direction:column;gap:14px;flex:1"></div></div>`);
-    quiz = runQuiz(document.getElementById("stage"), buildQuestions(cards, Math.floor(Math.random() * 2147483647)), {
+    quiz = runQuiz(document.getElementById("stage"), buildQuestions(cards, Math.floor(Math.random() * 2147483647), FIL_LV[S.lv].nopt), {
+      qsec: FIL_LV[S.lv].qsec,
       onReport() {},
       onEnd(st) {
         quiz = null;
-        const k = soloKey(S.th, S.n), old = +store.get(k, "0"), rec = st.best > old;
+        const k = soloKey(S), old = +store.get(k, "0"), rec = st.best > old;
         if (rec) { store.set(k, String(st.best)); Sfx.win(); }
         view(`<div class="wrap narrow">${header(homeBtn)}<div class="center">
-          <div class="badge">Le Fil de l'araignée</div>
+          <div class="badge">Le Fil de l'araignée · ${LEVELS[S.lv]}</div>
           <div class="resultN">${st.best}</div><div style="font-weight:700">bonne${st.best > 1 ? "s" : ""} réponse${st.best > 1 ? "s" : ""} d'affilée</div>
           <div class="muted">${st.good} bonnes réponses sur ${st.n}</div>
           <div class="note">${rec ? "Nouveau record !" : old ? `Ton record : série de ${old}` : ""}</div>

@@ -26,20 +26,20 @@ interface Score { best: number; good: number; n: number; done: boolean; t: numbe
 interface Row { id: string; pseudo: string; rank: number; points: number; label: string; steps?: string[]; votes?: number }
 interface S {
   exists: boolean; host: string; touched: number;
-  phase: Phase; round: number; game: "relou" | "fil" | "";
+  phase: Phase; round: number; game: "relou" | "fil" | ""; level: number;
   endsAt: number; startAt: number;
   players: Record<string, Player>;
-  target: { m: string; d: string; th: string } | null; start: string;
+  target: { m: string; d: string; th: string } | null; start: string; maxLinks: number; hideDef: boolean;
   chains: Record<string, Chain>; finals: string[]; votes: Record<string, string>;
-  th: string; cards: number[]; seed: number; learnMs: number; quizMs: number;
+  th: string; cards: number[]; seed: number; learnMs: number; quizMs: number; nopt: number; qsec: number;
   scores: Record<string, Score>;
   last: Row[]; lastGame: string;
 }
 
 const fresh = (): S => ({
-  exists: false, host: "", touched: Date.now(), phase: "lobby", round: 0, game: "", endsAt: 0, startAt: 0,
-  players: {}, target: null, start: "", chains: {}, finals: [], votes: {},
-  th: "", cards: [], seed: 0, learnMs: 0, quizMs: 0, scores: {}, last: [], lastGame: "",
+  exists: false, host: "", touched: Date.now(), phase: "lobby", round: 0, game: "", level: 1, endsAt: 0, startAt: 0,
+  players: {}, target: null, start: "", maxLinks: MAX_STEPS, hideDef: false, chains: {}, finals: [], votes: {},
+  th: "", cards: [], seed: 0, learnMs: 0, quizMs: 0, nopt: 4, qsec: 0, scores: {}, last: [], lastGame: "",
 });
 const num = (v: unknown, lo: number, hi: number) => {
   const n = Math.round(Number(v));
@@ -129,6 +129,7 @@ export class ToileSalon {
           if (!tm || !st) return "mot invalide";
           Object.assign(s, {
             game: "relou", phase: "write", round: s.round + 1, startAt: now, endsAt: now + num(m.dur, 30, 600) * 1000,
+            level: num(m.level, 0, 3), maxLinks: num(m.maxLinks, 1, MAX_STEPS), hideDef: !!m.hideDef,
             target: { m: tm, d: td, th: cleanText(target.th, 8) }, start: st, chains: {}, finals: [], votes: {},
           });
         } else if (m.game === "fil") {
@@ -137,6 +138,7 @@ export class ToileSalon {
           const learnMs = num(m.learn, 20, 900) * 1000;
           Object.assign(s, {
             game: "fil", phase: "learn", round: s.round + 1, startAt: now, endsAt: now + learnMs,
+            level: num(m.level, 0, 3), nopt: num(m.nopt, 3, 4), qsec: num(m.qsec, 0, 60),
             th: cleanText(m.th, 8), cards, seed: Math.floor(Math.random() * 2147483647), learnMs,
             quizMs: num(m.quiz, 30, 900) * 1000, scores: {},
           });
@@ -197,7 +199,7 @@ export class ToileSalon {
     const s = this.s;
     if (s.phase !== "write") return "l'envoi des chaînes est terminé";
     if (s.chains[id]) return "tu as déjà envoyé ta chaîne";
-    if (!Array.isArray(steps) || !steps.length || steps.length > MAX_STEPS) return "ta chaîne doit compter entre 1 et 8 liens";
+    if (!Array.isArray(steps) || !steps.length || steps.length > s.maxLinks) return s.maxLinks > 1 ? `ta chaîne doit compter entre 1 et ${s.maxLinks} liens` : "ta chaîne ne doit compter qu'un seul lien";
     const clean = steps.map((x) => cleanText(x, STEP_LEN));
     if (clean.some((x) => !x)) return "un des liens n'est pas accepté : modifie-le";
     const final = s.finals.length < FINALISTS;
@@ -325,8 +327,13 @@ export class ToileSalon {
     const v: any = { exists: true, role, phase: s.phase, round: s.round, game: s.game, endsAt: s.endsAt, startAt: s.startAt, count: present.size };
     if (role === "banned") return v;
     const live = s.phase !== "lobby";
-    if (s.game === "relou" && live) { v.target = s.target; v.start = s.start; v.nFinal = s.finals.length; }
-    if (s.game === "fil" && live) { v.th = s.th; v.cards = s.cards; v.seed = s.seed; v.quizMs = s.quizMs; v.learnMs = s.learnMs; }
+    if (live) v.level = s.level;
+    if (s.game === "relou" && live && s.target) {
+      const hide = s.hideDef && s.phase === "write";
+      v.target = hide ? { m: s.target.m, d: "", th: s.target.th } : s.target;
+      v.start = s.start; v.nFinal = s.finals.length; v.maxLinks = s.maxLinks; v.hideDef = hide;
+    }
+    if (s.game === "fil" && live) { v.th = s.th; v.cards = s.cards; v.seed = s.seed; v.quizMs = s.quizMs; v.learnMs = s.learnMs; v.nopt = s.nopt; v.qsec = s.qsec; }
     if (s.phase === "vote") v.finals = s.finals.map((f) => ({ fid: f, steps: s.chains[f].steps }));
     if (p) {
       const c = s.chains[id];
