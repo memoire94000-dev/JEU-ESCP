@@ -133,14 +133,15 @@ export class ToileSalon {
             target: { m: tm, d: td, th: cleanText(target.th, 8) }, start: st, chains: {}, finals: [], votes: {},
           });
         } else if (m.game === "fil") {
-          const cards = Array.isArray(m.cards) ? [...new Set(m.cards.map((c: unknown) => num(c, 0, 999)))].slice(0, 30) : [];
-          if (cards.length < 2) return "choisis au moins deux fiches";
-          const learnMs = num(m.learn, 20, 900) * 1000;
+          /* Pas de phase d'apprentissage : compte à rebours, puis les énigmes dans l'ordre choisi par l'animateur */
+          const cards = Array.isArray(m.cards) ? [...new Set(m.cards.map((c: unknown) => num(c, 0, 999)))].slice(0, 80) : [];
+          if (cards.length < 2) return "il faut au moins deux énigmes";
+          const quizMs = num(m.quiz, 30, 900) * 1000, startAt = now + COUNTDOWN_MS;
           Object.assign(s, {
-            game: "fil", phase: "learn", round: s.round + 1, startAt: now, endsAt: now + learnMs,
+            game: "fil", phase: "countdown", round: s.round + 1, startAt, endsAt: startAt + quizMs,
             level: num(m.level, 0, 3), nopt: num(m.nopt, 3, 4), qsec: num(m.qsec, 0, 60),
-            th: cleanText(m.th, 8), cards, seed: Math.floor(Math.random() * 2147483647), learnMs,
-            quizMs: num(m.quiz, 30, 900) * 1000, scores: {},
+            th: cleanText(m.th, 8), cards, seed: Math.floor(Math.random() * 2147483647), learnMs: 0,
+            quizMs, scores: {},
           });
         } else return "jeu inconnu";
         return this.changed(true);

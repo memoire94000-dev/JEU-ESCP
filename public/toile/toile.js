@@ -20,11 +20,14 @@
     { links: 3, dur: 90, hide: true, rule: "Mots experts, 3 liens au maximum, 1 min 30, définition cachée pendant l'écriture." },
   ];
   const FIL_LV = [
-    { n: 6, learn: 180, quiz: 150, nopt: 3, qsec: 0, rule: "Fiches de base, 3 propositions par question, pas de chrono par question." },
-    { n: 10, learn: 180, quiz: 150, nopt: 4, qsec: 0, rule: "Fiches de base et intermédiaires, 4 propositions, pas de chrono par question." },
-    { n: 10, learn: 120, quiz: 150, nopt: 4, qsec: 15, rule: "Fiches intermédiaires et avancées, 4 propositions, 15 secondes par question." },
-    { n: 15, learn: 180, quiz: 150, nopt: 4, qsec: 8, rule: "Fiches avancées et expertes, 4 propositions, 8 secondes par question." },
+    { quiz: 150, nopt: 3, qsec: 0, rule: "Énigmes faciles, 3 propositions, pas de chrono par énigme." },
+    { quiz: 150, nopt: 4, qsec: 0, rule: "Énigmes faciles et moyennes, 4 propositions, pas de chrono par énigme." },
+    { quiz: 150, nopt: 4, qsec: 20, rule: "Énigmes moyennes et difficiles, 4 propositions, 20 secondes par énigme." },
+    { quiz: 150, nopt: 4, qsec: 12, rule: "Énigmes difficiles et expertes, 4 propositions, 12 secondes par énigme." },
   ];
+  const SOLO_FIL_COUNT = 15;
+  const OK_WORDS = ["Bien vu !", "Exact !", "Bravo !", "Dans le mille !", "Trouvé !"];
+  const KO_WORDS = ["Raté !", "Pas cette fois !", "Presque…", "Eh non !"];
 
   /* Typographie française sur tout le texte affiché */
   const APOS = String.fromCharCode(0x2019), NBSP = String.fromCharCode(0xa0);
@@ -135,11 +138,6 @@
     const nodes = [`<span class="node start">${esc(start)}</span>`, ...steps.map((s) => `<span class="node">${esc(s)}</span>`), `<span class="node end">${esc(end)}</span>`];
     return `<div class="chain ${cls || ""}">${nodes.join(`<span class="arw" aria-hidden="true">→</span>`)}</div>`;
   }
-  function ficheHtml(c, cls) {
-    const th = D.themes[c.th];
-    return `<div class="fiche ${cls || ""}" style="--accent:${th.c}"><div class="th">${esc(th.n)}</div><h3>${esc(c.t)}</h3><div class="d">${esc(c.d)}</div>
-      <ul>${c.f.map((f) => `<li><span style="color:${th.c}">${KNOT}</span><span>${esc(f)}</span></li>`).join("")}</ul></div>`;
-  }
   const ordinal = (r) => `${r}${r === 1 ? "er" : "e"}`;
 
   /* ---------- Connexion à une salle ---------- */
@@ -173,9 +171,9 @@
     connect();
     return self;
   }
-  let conn = null, quiz = null, hostAuto = null;
+  let conn = null, quiz = null, builder = null;
   function stopQuiz() { if (quiz) { quiz.stop(); quiz = null; } }
-  function leave() { stopQuiz(); clearInterval(hostAuto); hostAuto = null; if (conn) { conn.close(); conn = null; } setUrl(""); }
+  function leave() { stopQuiz(); builder = null; if (conn) { conn.close(); conn = null; } setUrl(""); }
   const serverNow = () => Date.now() + (conn ? conn.clock : 0);
   const secsLeft = (t) => Math.max(0, (t - serverNow()) / 1000);
 
@@ -183,32 +181,28 @@
   setInterval(() => {
     app.querySelectorAll("[data-until]").forEach((el) => { el.textContent = fmt(secsLeft(+el.dataset.until)); });
     app.querySelectorAll("[data-count]").forEach((el) => { el.textContent = Math.max(1, Math.ceil(secsLeft(+el.dataset.count))); });
+    app.querySelectorAll("[data-since]").forEach((el) => { el.textContent = fmt(Math.max(0, (Date.now() - +el.dataset.since) / 1000)); });
   }, 250);
 
-  /* ---------- Fiches à parcourir ---------- */
-  function browser(el, cards, opts) {
-    let i = 0;
-    function draw() {
-      el.innerHTML = `${ficheHtml(D.fil[cards[i]], opts.big ? "big" : "")}
-        <div class="nav"><button class="btn" id="pv" ${i === 0 ? "disabled" : ""}>Précédente</button><span class="pos">Fiche ${i + 1}/${cards.length}</span><button class="btn" id="nx" ${i === cards.length - 1 ? "disabled" : ""}>Suivante</button></div>`;
-      el.querySelector("#pv").onclick = () => go(-1);
-      el.querySelector("#nx").onclick = () => go(1);
-    }
-    function go(d) { const n = Math.min(cards.length - 1, Math.max(0, i + d)); if (n !== i) { i = n; draw(); } }
-    let x0 = null;
-    el.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; }, { passive: true });
-    el.addEventListener("touchend", (e) => { if (x0 === null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1); });
-    draw();
-    return { next() { if (i === cards.length - 1) { i = 0; draw(); } else go(1); } };
-  }
-
-  /* ---------- QCM du Fil de l'araignée ---------- */
+  /* ---------- Le Fil de l'araignée : énigmes ---------- */
+  /* L'ordre des énigmes est celui choisi par l'animateur ; seules les propositions sont mélangées, de la même façon pour tous */
   function buildQuestions(cards, seed, nopt) {
-    const r = rng(seed), list = [], k = Math.max(1, (nopt || 4) - 1);
-    cards.forEach((ci) => { const c = D.fil[ci]; if (c) c.q.forEach((q) => list.push({ q: q.q, a: q.a, opts: [q.a, ...q.o.slice(q.o.length - k)] })); });
-    return shuffle(list, r).map((q) => ({ ...q, opts: shuffle(q.opts, r) }));
+    const r = rng(seed), k = Math.max(1, (nopt || 4) - 1);
+    return cards.map((ci) => D.fil[ci]).filter(Boolean)
+      .map((e) => ({ c: e.c, a: e.a, x: e.x, th: e.th, opts: shuffle([e.a, ...e.o.slice(e.o.length - k)], r) }));
   }
-  /* opts : endsAt (heure serveur, facultatif), qsec (secondes par question, 0 = libre), onReport(state), onEnd(state) */
+  /* Énigmes du niveau d'abord (pas encore vues), puis les plus proches du niveau */
+  function pickEnigmes(th, lv, used, max) {
+    const idx = D.fil.map((c, i) => i).filter((i) => th === "mix" || D.fil[i].th === th);
+    const inLv = shuffle(idx.filter((i) => gap(D.fil[i].l, lv) === 0 && !used.has(i)), Math.random);
+    const rest = byLevel(idx.filter((i) => !inLv.includes(i)), lv, (i) => D.fil[i].l);
+    return [...inLv, ...rest].slice(0, max);
+  }
+  function threadHtml(n) {
+    const shown = Math.min(n, 12);
+    return `<div class="thread" aria-hidden="true"><span class="line"></span>${Array.from({ length: shown }, () => `<span class="kn">${KNOT}</span>`).join("")}${n > 12 ? `<span class="more">+${n - 12}</span>` : ""}</div>`;
+  }
+  /* opts : endsAt (heure serveur, facultatif), qsec (secondes par énigme, 0 = libre), onReport(state), onEnd(state) */
   function runQuiz(el, questions, opts) {
     const st = { i: 0, cur: 0, best: 0, good: 0, n: 0, done: false };
     let stopped = false, timer = 0, clock = 0, qTimer = 0;
@@ -220,14 +214,16 @@
     }
     function draw() {
       if (stopped) return;
+      clearTimeout(timer);
       if (st.i >= questions.length) { end(); return; }
-      const q = questions[st.i];
-      const one = q.opts.some((o) => o.length > 30);
-      el.innerHTML = `<div class="hud"><span class="st">Série <b>${st.cur}</b></span><span>Record <b>${st.best}</b></span><span><b>${st.good}</b>/${st.n}</span>${opts.endsAt ? `<span><b data-until="${opts.endsAt}">${fmt(secsLeft(opts.endsAt))}</b></span>` : `<span>${st.i + 1}/${questions.length}</span>`}</div>
+      const q = questions[st.i], th = D.themes[q.th];
+      const one = q.opts.some((o) => o.length > 28);
+      el.innerHTML = `<div class="hud"><span class="st">Fil <b>${st.cur}</b></span><span>Record <b>${st.best}</b></span><span><b>${st.good}</b>/${st.n}</span>${opts.endsAt ? `<span><b data-until="${opts.endsAt}">${fmt(secsLeft(opts.endsAt))}</b></span>` : `<span>${st.i + 1}/${questions.length}</span>`}</div>
+        ${threadHtml(st.cur)}
         ${opts.qsec ? `<div class="tbar" style="--accent:var(--amber)"><i id="qt"></i></div>` : ""}
-        <div class="q" style="--accent:var(--green)">${esc(q.q)}</div>
+        <div class="enigme" style="--accent:${th.c}"><div class="who"><span>Qui suis-je ?</span><span class="th">${esc(th.n)}</span></div><div class="clue">${esc(q.c)}</div></div>
         <div class="opts ${one ? "one" : ""}">${q.opts.map((o, k) => `<button class="opt" data-k="${k}">${esc(o)}</button>`).join("")}</div>
-        <div class="fb" id="fb"></div>`;
+        <div id="rev"></div>`;
       el.querySelectorAll(".opt").forEach((b) => { b.onclick = () => answer(b, q); });
       if (opts.qsec) {
         const bar = el.querySelector("#qt");
@@ -240,30 +236,83 @@
       clearTimeout(qTimer);
       const bar = el.querySelector("#qt");
       if (bar) { bar.style.width = getComputedStyle(bar).width; bar.style.transition = "none"; }
-      el.querySelectorAll(".opt").forEach((x) => { x.disabled = true; });
+      el.querySelectorAll(".opt").forEach((x) => { x.disabled = true; if (q.opts[+x.dataset.k] === q.a) x.classList.add("ok"); });
       const ok = !!b && q.opts[+b.dataset.k] === q.a;
+      const lost = st.cur;
       st.n++;
-      const fb = el.querySelector("#fb");
-      if (ok) {
-        st.cur++; st.good++; st.best = Math.max(st.best, st.cur);
-        b.classList.add("ok"); Sfx.ok();
-        fb.className = "fb ok"; fb.textContent = st.cur > 1 ? `Bonne réponse ! Série de ${st.cur}` : "Bonne réponse !";
-      } else {
-        const lost = st.cur;
-        st.cur = 0;
-        if (b) b.classList.add("bad");
-        Sfx.ko();
-        el.querySelectorAll(".opt").forEach((x) => { if (q.opts[+x.dataset.k] === q.a) x.classList.add("ok"); });
-        const why = b ? "Raté" : "Temps écoulé";
-        fb.className = "fb ko"; fb.textContent = lost > 1 ? `${why} : ta série de ${lost} repart à zéro.` : `${why} : la bonne réponse est en vert.`;
-      }
+      if (ok) { st.cur++; st.good++; st.best = Math.max(st.best, st.cur); Sfx.ok(); }
+      else { st.cur = 0; if (b) b.classList.add("bad"); Sfx.ko(); }
       st.i++;
       opts.onReport(st);
-      timer = setTimeout(draw, ok ? 750 : 1900);
+      const verdict = ok ? anyOf(OK_WORDS) : b ? anyOf(KO_WORDS) : "Temps écoulé !";
+      const fil = ok ? (st.cur > 1 ? `Ton fil compte ${st.cur} nœuds.` : "Premier nœud de ton fil.") : (lost > 1 ? `Ton fil de ${lost} nœuds casse.` : "");
+      const th = el.querySelector(".thread");
+      if (th) th.outerHTML = threadHtml(st.cur).replace('class="thread"', `class="thread ${ok ? "grow" : "snap"}"`);
+      el.querySelector("#rev").innerHTML = `<div class="reveal ${ok ? "ok" : "ko"}">
+          <div class="verdict">${verdict}${fil ? ` <span>${fil}</span>` : ""}</div>
+          <div class="ans">C'était <b>${esc(q.a)}</b>.</div>
+          <p>${esc(q.x)}</p>
+          <button class="btn primary" id="nxq">${st.i >= questions.length ? "Voir mon résultat" : "Énigme suivante"}</button>
+        </div>`;
+      el.querySelector("#nxq").onclick = draw;
+      el.querySelector("#rev").scrollIntoView({ block: "nearest", behavior: "smooth" });
+      timer = setTimeout(draw, ok ? 7000 : 9000);
     }
     if (opts.endsAt) clock = setInterval(() => { if (serverNow() >= opts.endsAt) end(); }, 250);
     draw();
     return { stop() { stopped = true; clearTimeout(timer); clearTimeout(qTimer); clearInterval(clock); }, state: st };
+  }
+
+  /* ---------- Le Relou : saisie d'une chaîne ---------- */
+  /* Un champ, « Ajouter ce lien » pour empiler les liens un par un, « Valider ma chaîne » pour l'envoyer */
+  function chainBuilder(el, o) {
+    const links = [];
+    el.innerHTML = `<div class="builder">
+        <div class="startw"><div class="lbl">Mot de départ</div><div class="m">${esc(o.start)}</div></div>
+        <div id="bl" class="blinks"></div>
+        <div class="badd" id="ba">
+          <label class="bq" for="bi" id="bq"></label>
+          <div class="brow"><input class="field" id="bi" maxlength="40" autocomplete="off" enterkeyhint="done" placeholder="Écris un lien"><button class="btn add" id="bb" type="button">Ajouter ce lien</button></div>
+        </div>
+        <div class="down" aria-hidden="true">↓</div>
+        ${targetHtml(o.target, o.hideDef)}
+        <button class="btn primary big" id="bv" type="button">Valider ma chaîne</button>
+        <div class="err small" id="msg" role="alert"></div>
+        <p class="muted small" id="bh"></p>
+      </div>`;
+    const bl = el.querySelector("#bl"), bi = el.querySelector("#bi"), ba = el.querySelector("#ba"), msg = el.querySelector("#msg");
+    function draw(fresh) {
+      bl.innerHTML = links.map((l, i) => `<div class="down" aria-hidden="true">↓</div><div class="blink${fresh && i === links.length - 1 ? " new" : ""}"><span class="n">${i + 1}</span><span class="t">${esc(l)}</span><button type="button" data-x="${i}" aria-label="Retirer le lien ${i + 1}">×</button></div>`).join("") + `<div class="down" aria-hidden="true">↓</div>`;
+      bl.querySelectorAll("button").forEach((b) => { b.onclick = () => { links.splice(+b.dataset.x, 1); draw(); }; });
+      const full = links.length >= o.max;
+      ba.hidden = full;
+      el.querySelector("#bq").textContent = `À quoi te fait penser « ${links.length ? links[links.length - 1] : o.start} » ?`;
+      el.querySelector("#bh").textContent = full
+        ? `Maximum atteint : ${o.max} lien${o.max > 1 ? "s" : ""}. Valide ta chaîne, ou retire un lien avec ×.`
+        : `${links.length} lien${links.length > 1 ? "s" : ""} sur ${o.max} au maximum. Ajoute tes liens un par un, puis valide ta chaîne.`;
+    }
+    function add() {
+      const t = bi.value.replace(/\s+/g, " ").trim();
+      if (!t) { msg.textContent = "Écris un mot avant de l'ajouter."; bi.focus(); return; }
+      if (links.length >= o.max) return;
+      links.push(t);
+      bi.value = ""; msg.textContent = "";
+      draw(true);
+      if (links.length < o.max) bi.focus();
+    }
+    el.querySelector("#bb").onclick = add;
+    bi.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } };
+    el.querySelector("#bv").onclick = () => {
+      if (bi.value.trim() && links.length < o.max) add();
+      if (!links.length) { msg.textContent = "Ajoute au moins un lien entre les deux mots."; bi.focus(); return; }
+      msg.textContent = "";
+      o.onSubmit(links.slice());
+    };
+    draw();
+    return {
+      busy(b) { el.querySelector("#bv").disabled = b; },
+      error(t) { msg.textContent = t; el.querySelector("#bv").disabled = false; },
+    };
   }
 
   /* ---------- Accueil ---------- */
@@ -274,7 +323,7 @@
       <section class="hero">
         <div>
           <div class="web-h">${webSvg()}<h1>La Toile <em>IMRT</em></h1></div>
-          <p>Deux jeux pour retenir par les liens, en anatomie, biologie cellulaire, imagerie et vocabulaire médical. En classe avec un QR code, ou seul pour s'entraîner.</p>
+          <p>Deux jeux pour retenir par les liens, en anatomie, biologie, imagerie et vocabulaire médical. En classe avec un QR code, ou seul pour s'entraîner.</p>
         </div>
         <form class="join" id="jf">
           <h2>Rejoindre une salle</h2>
@@ -284,10 +333,10 @@
         </form>
       </section>
       <div class="games">
-        <div class="game" style="--c:var(--violet)"><h3>Le Relou</h3><p>Un mot de départ tiré au hasard, un mot d'IMRT à retenir : relie-les par une chaîne de liens. Les cinq premières chaînes envoyées passent au vote de la classe.</p></div>
-        <div class="game" style="--c:var(--green)"><h3>Le Fil de l'araignée</h3><p>Apprends des notions d'anatomie et de biologie cellulaire, chacune avec un lien qui accroche la mémoire. Puis QCM à pièges : la plus longue série de bonnes réponses gagne.</p></div>
+        <button class="game" style="--c:var(--violet)" id="sr"><h3>Le Relou</h3><p>Un mot de départ tiré au hasard, un mot d'IMRT à retenir : relie-les lien par lien. En classe, les cinq premières chaînes validées passent au vote.</p><span class="go">Jouer seul</span></button>
+        <button class="game" style="--c:var(--green)" id="sf"><h3>Le Fil de l'araignée</h3><p>Un lien insolite, une notion cachée : devine qui se cache derrière. Attention aux pièges : la plus longue série de bonnes réponses gagne.</p><span class="go">Jouer seul</span></button>
       </div>
-      <div class="row"><button class="btn primary big" id="host">Animer une compétition</button><button class="btn big" id="solo">S'entraîner seul au Fil de l'araignée</button></div>
+      <div class="row" style="max-width:520px"><button class="btn primary big" id="host">Animer une compétition</button></div>
       ${footer}</div>`);
     document.getElementById("jf").onsubmit = (e) => {
       e.preventDefault();
@@ -296,7 +345,8 @@
       joinForm(c);
     };
     document.getElementById("host").onclick = () => openHost(newCode());
-    document.getElementById("solo").onclick = soloSetup;
+    document.getElementById("sr").onclick = soloRelouSetup;
+    document.getElementById("sf").onclick = soloFilSetup;
   }
 
   /* ---------- Joueur ---------- */
@@ -327,7 +377,7 @@
   function joinRoom(code, pseudo) {
     keepAwake();
     const me = playerId();
-    let helloed = false, shown = "", draft = [""], quizRound = 0, sending = false;
+    let helloed = false, shown = "", quizRound = 0, sending = false;
     let reportAt = 0, reportTimer = 0, pending = null, cur = null;
 
     const say = (html) => { stopQuiz(); view(`<div class="wrap narrow">${header(homeBtn)}<div class="center">${html}</div>${footer}</div>`); };
@@ -346,42 +396,16 @@
     }
 
     function writer(v, c) {
-      const max = v.maxLinks || MAX_LINKS;
       view(`<div class="wrap narrow">${header(homeBtn)}
         <div class="badge" style="align-self:flex-start">Le Relou · ${LEVELS[v.level]} · manche ${v.round}</div>
-        <div class="startw"><div class="lbl">Mot de départ</div><div class="m">${esc(v.start)}</div></div>
-        <div class="down" aria-hidden="true">↓</div>
-        <div class="links" id="links"></div>
-        <button class="link" id="add" style="align-self:flex-start">+ Ajouter un lien</button>
-        <div class="down" aria-hidden="true">↓</div>
-        ${targetHtml(v.target, v.hideDef)}
-        <button class="btn primary big" id="send">Envoyer ma chaîne</button>
-        <div class="err small" id="msg" role="alert"></div>
-        <p class="muted small">Chaque lien doit faire penser au suivant, jusqu'au mot à retenir : ${max} lien${max > 1 ? "s" : ""} au maximum. Les cinq premières chaînes envoyées passent au vote.</p>
+        <div id="cb"></div>
         <div class="hud"><span>Chaînes reçues <b id="nf">${v.nFinal}</b>/5</span><span><b data-until="${v.endsAt}">${fmt(secsLeft(v.endsAt))}</b></span></div>
+        <p class="muted small">Les cinq premières chaînes validées passent au vote de la classe.</p>
         ${footer}</div>`);
-      const box = document.getElementById("links");
-      function drawLinks() {
-        box.innerHTML = draft.map((d, i) => `<div class="lk"><span class="n">${i + 1}</span><input class="field" data-i="${i}" maxlength="40" autocomplete="off" placeholder="Lien ${i + 1}" aria-label="Lien ${i + 1}" value="${esc(d)}"><button data-x="${i}" aria-label="Retirer le lien ${i + 1}" ${draft.length === 1 ? "disabled" : ""}>×</button></div>`).join("");
-        box.querySelectorAll("input").forEach((inp) => {
-          inp.oninput = () => { draft[+inp.dataset.i] = inp.value; };
-          inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); if (draft.length < max && +inp.dataset.i === draft.length - 1 && inp.value.trim()) add(); } };
-        });
-        box.querySelectorAll("button").forEach((b) => { b.onclick = () => { draft.splice(+b.dataset.x, 1); if (!draft.length) draft = [""]; drawLinks(); }; });
-        document.getElementById("add").style.display = draft.length >= max ? "none" : "";
-      }
-      function add() { draft.push(""); drawLinks(); const all = box.querySelectorAll("input"); all[all.length - 1].focus(); }
-      document.getElementById("add").onclick = add;
-      drawLinks();
-      document.getElementById("send").onclick = () => {
-        const steps = draft.map((d) => d.trim()).filter(Boolean);
-        const msg = document.getElementById("msg");
-        if (!steps.length) { msg.textContent = "Ajoute au moins un lien entre les deux mots."; return; }
-        msg.textContent = "";
-        sending = true;
-        document.getElementById("send").disabled = true;
-        c.send({ t: "chain", steps });
-      };
+      builder = chainBuilder(document.getElementById("cb"), {
+        start: v.start, target: v.target, hideDef: v.hideDef, max: v.maxLinks || MAX_LINKS,
+        onSubmit(steps) { sending = true; builder.busy(true); c.send({ t: "chain", steps }); },
+      });
     }
 
     function voter(v, c) {
@@ -408,16 +432,6 @@
       if (e) e.textContent = v.me.vote ? `Ton vote : chaîne ${LETTERS[v.finals.findIndex((f) => f.fid === v.me.vote)] || ""}` : "Pas encore voté";
     }
 
-    function learner(v) {
-      view(`<div class="wrap narrow">${header(homeBtn)}
-        <div class="badge" style="align-self:flex-start">Le Fil de l'araignée · ${LEVELS[v.level]} · à retenir</div>
-        <div id="br" style="display:flex;flex-direction:column;gap:12px"></div>
-        <div class="hud"><span>Le QCM commence dans</span><span><b data-until="${v.endsAt}">${fmt(secsLeft(v.endsAt))}</b></span></div>
-        <p class="muted small">Fais défiler les fiches et retiens surtout les liens : ce sont eux qui tomberont au QCM, avec des pièges.</p>
-        ${footer}</div>`);
-      browser(document.getElementById("br"), v.cards, {});
-    }
-
     function startQuiz(v) {
       quizRound = v.round;
       view(`<div class="wrap narrow" style="flex:1">${header("")}<div id="stage" style="display:flex;flex-direction:column;gap:14px;flex:1"></div></div>`);
@@ -428,7 +442,7 @@
         onEnd: (st) => {
           report(st, v);
           shown = "qdone" + v.round;
-          say(`<div class="badge">Le Fil de l'araignée</div><div class="resultN">${st.best}</div><div style="font-weight:700">bonne${st.best > 1 ? "s" : ""} réponse${st.best > 1 ? "s" : ""} à la suite</div><div class="muted">${st.good} sur ${st.n}</div><div class="muted">Regarde le grand écran : le classement arrive.</div>`);
+          say(`<div class="badge">Le Fil de l'araignée</div><div class="resultN">${st.best}</div><div style="font-weight:700">bonne${st.best > 1 ? "s" : ""} réponse${st.best > 1 ? "s" : ""} d'affilée</div><div class="muted">${st.good} énigme${st.good > 1 ? "s" : ""} trouvée${st.good > 1 ? "s" : ""} sur ${st.n}</div><div class="muted">Regarde le grand écran : le classement arrive.</div>`);
         },
       });
     }
@@ -468,7 +482,7 @@
         if (n) n.textContent = `${v.count} joueur${v.count > 1 ? "s" : ""} dans la salle`;
       } else if (ph === "write") {
         if (v.me.chain === "none") {
-          once("write" + v.round, () => { draft = [""]; sending = false; writer(v, c); });
+          once("write" + v.round, () => { sending = false; writer(v, c); });
           const nf = document.getElementById("nf");
           if (nf) nf.textContent = v.nFinal;
         } else {
@@ -479,10 +493,8 @@
       } else if (ph === "vote") {
         once(`vote${v.round}:${v.finals.map((f) => f.fid).join(",")}`, () => voter(v, c));
         markVote(v);
-      } else if (ph === "learn") {
-        once("learn" + v.round, () => learner(v));
       } else if (ph === "countdown") {
-        once("cd" + v.round, () => say(`<div class="badge" style="color:var(--green)">Le Fil de l'araignée · ${LEVELS[v.level]}</div><div class="count" data-count="${v.startAt}">${Math.max(1, Math.ceil(secsLeft(v.startAt)))}</div><div class="muted">${v.qsec ? `${v.qsec} secondes par question. ` : ""}Une erreur, et ta série repart à zéro.</div>`));
+        once("cd" + v.round, () => say(`<div class="badge" style="color:var(--green)">Le Fil de l'araignée · ${LEVELS[v.level]}</div><div class="count" data-count="${v.startAt}">${Math.max(1, Math.ceil(secsLeft(v.startAt)))}</div><div class="muted">Devine qui se cache derrière chaque lien insolite. ${v.qsec ? `${v.qsec} secondes par énigme. ` : ""}Une erreur, et ton fil casse.</div>`));
       } else if (ph === "quiz") {
         if (v.me.score && v.me.score.done) once("qdone" + v.round, () => say(`<h2 class="hello">Terminé</h2><p class="muted">Regarde le grand écran : le classement arrive.</p>`));
         else if (quizRound !== v.round && shown !== "qdone" + v.round) { shown = "quiz" + v.round; startQuiz(v); }
@@ -495,9 +507,9 @@
       if (err === "retiré par l'animateur") { once("ban", () => say(`<h2 class="hello">Tu as été retiré de la salle</h2>`)); return; }
       if (err === "salle introuvable") { once("gone", () => say(`<h2 class="hello">Salle introuvable</h2><p class="muted">Vérifie le code affiché par l'animateur.</p>`)); return; }
       if (err === "pseudo refusé") { leave(); joinForm(code); setTimeout(() => { const m = document.getElementById("msg"); if (m) m.textContent = "Ce pseudo n'est pas accepté : choisis-en un autre."; }, 0); return; }
-      const msg = document.getElementById("msg");
-      if (sending && msg) { msg.textContent = err.charAt(0).toUpperCase() + err.slice(1) + "."; const b = document.getElementById("send"); if (b) b.disabled = false; sending = false; }
-      else flash(err.charAt(0).toUpperCase() + err.slice(1), true);
+      const text = err.charAt(0).toUpperCase() + err.slice(1);
+      if (sending && builder) { builder.error(text + "."); sending = false; }
+      else flash(text, true);
     }
     conn = Connection(code, onState, onError);
     view(`<div class="wrap narrow">${header(homeBtn)}<div class="center"><div class="badge">Connexion à la salle ${esc(code)}…</div></div></div>`);
@@ -507,25 +519,19 @@
   const CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
   function newCode() { let c = ""; for (let i = 0; i < 5; i++) c += CHARS[Math.floor(Math.random() * CHARS.length)]; return c; }
   const THEMES_RELOU = [["all", "Tous les thèmes"], ["ana", "Anatomie"], ["bio", "Biologie cellulaire"], ["img", "Imagerie"], ["voc", "Vocabulaire médical"]];
-  const THEMES_FIL = [["mix", "Les deux"], ["ana", "Anatomie"], ["bio", "Biologie cellulaire"]];
-  const H = { key: "", game: "relou", rlv: 1, th: "all", target: null, start: "", dur: 120, links: 6, hide: false, flv: 1, fth: "mix", n: 10, learn: 180, quiz: 150, nopt: 4, qsec: 0, used: new Set(), usedCards: new Set() };
+  const THEMES_FIL = [["mix", "Tout"], ["ana", "Anatomie"], ["bio", "Biologie"], ["img", "Imagerie"]];
+  const H = { key: "", game: "relou", rlv: 1, th: "all", target: null, start: "", dur: 120, links: 6, hide: false, flv: 1, fth: "mix", quiz: 150, nopt: 4, qsec: 0, used: new Set(), usedCards: new Set() };
 
-  function drawTarget() {
-    const pool = D.cibles.filter((c) => (H.th === "all" || c.th === H.th) && (!H.target || c.m !== H.target.m));
-    const order = byLevel(pool, H.rlv, (c) => c.l);
-    const fresh = order.filter((c) => !H.used.has(c.m));
+  function pickTarget(th, lv, used, current) {
+    const pool = D.cibles.filter((c) => (th === "all" || c.th === th) && (!current || c.m !== current.m));
+    const order = byLevel(pool, lv, (c) => c.l);
+    const fresh = order.filter((c) => !used.has(c.m));
     const list = fresh.length ? fresh : order;
-    const best = gap(list[0].l, H.rlv);
-    H.target = anyOf(list.filter((c) => gap(c.l, H.rlv) === best));
+    const best = gap(list[0].l, lv);
+    return anyOf(list.filter((c) => gap(c.l, lv) === best));
   }
+  function drawTarget() { H.target = pickTarget(H.th, H.rlv, H.used, H.target); }
   function drawStart() { const pool = D.departs.filter((d) => d !== H.start); H.start = anyOf(pool); }
-  function drawCards() {
-    const idx = D.fil.map((c, i) => i).filter((i) => H.fth === "mix" || D.fil[i].th === H.fth);
-    const fresh = idx.filter((i) => !H.usedCards.has(i) && gap(D.fil[i].l, H.flv) === 0);
-    const pick = shuffle(fresh, Math.random).slice(0, H.n);
-    if (pick.length < H.n) pick.push(...byLevel(idx.filter((i) => !pick.includes(i)), H.flv, (i) => D.fil[i].l).slice(0, H.n - pick.length));
-    return pick;
-  }
 
   function openHost(code) {
     leave();
@@ -545,7 +551,7 @@
   function hostRender(code, v, c) {
     let key = v.phase === "lobby" ? "lobby" : `${v.phase}${v.round}`;
     if (v.phase === "vote") key += ":" + v.finals.map((f) => f.fid).join(",");
-    if (H.key !== key) { H.key = key; clearInterval(hostAuto); hostAuto = null; paintHost(code, v, c); }
+    if (H.key !== key) { H.key = key; paintHost(code, v, c); }
     updateHost(v, c);
   }
 
@@ -618,20 +624,17 @@
           };
         } else {
           cfg.innerHTML = `<div class="setrow"><h3>Niveau</h3>${levelHtml("flv", H.flv, "var(--green)")}<p class="muted small">${esc(FIL_LV[H.flv].rule)}</p></div>
-            <div class="setrow"><h3>Thème des fiches</h3>${segHtml("fth", THEMES_FIL, H.fth)}</div>
-            <div class="setrow"><h3>Nombre de fiches à apprendre</h3>${segHtml("fn", [[6, "6 fiches"], [10, "10 fiches"], [15, "15 fiches"]], H.n)}</div>
-            <div class="setrow"><h3>Temps pour apprendre</h3>${segHtml("fl", [[120, "2 min"], [180, "3 min"], [300, "5 min"], [480, "8 min"]], H.learn)}</div>
-            <div class="setrow"><h3>Durée du QCM</h3>${segHtml("fq", [[90, "1 min 30"], [150, "2 min 30"], [240, "4 min"]], H.quiz)}</div>
+            <div class="setrow"><h3>Thème des énigmes</h3>${segHtml("fth", THEMES_FIL, H.fth)}</div>
+            <div class="setrow"><h3>Durée de la manche</h3>${segHtml("fq", [[90, "1 min 30"], [150, "2 min 30"], [240, "4 min"], [360, "6 min"]], H.quiz)}</div>
+            <p class="muted small">Pas de fiches à apprendre : chaque joueur reçoit les mêmes énigmes, dans le même ordre, et devine la notion cachée derrière chaque lien insolite.</p>
             <button class="btn primary big" id="go" style="--accent:var(--green)">Lancer le Fil de l'araignée</button>`;
-          bindLevels("flv", (l) => { H.flv = l; const L = FIL_LV[l]; Object.assign(H, { n: L.n, learn: L.learn, quiz: L.quiz, nopt: L.nopt, qsec: L.qsec }); drawCfg(); });
+          bindLevels("flv", (l) => { H.flv = l; const L = FIL_LV[l]; Object.assign(H, { quiz: L.quiz, nopt: L.nopt, qsec: L.qsec }); drawCfg(); });
           bindSeg("fth", (k) => { H.fth = k; });
-          bindSeg("fn", (k) => { H.n = +k; });
-          bindSeg("fl", (k) => { H.learn = +k; });
           bindSeg("fq", (k) => { H.quiz = +k; });
           document.getElementById("go").onclick = () => {
-            const cards = drawCards();
-            cards.forEach((i) => H.usedCards.add(i));
-            c.send({ t: "start", game: "fil", cards, th: H.fth, learn: H.learn, quiz: H.quiz, level: H.flv, nopt: H.nopt, qsec: H.qsec });
+            const cards = pickEnigmes(H.fth, H.flv, H.usedCards, 60);
+            cards.slice(0, 20).forEach((i) => H.usedCards.add(i));
+            c.send({ t: "start", game: "fil", cards, th: H.fth, quiz: H.quiz, level: H.flv, nopt: H.nopt, qsec: H.qsec });
           };
         }
       }
@@ -671,23 +674,11 @@
         };
       });
       document.getElementById("nx").onclick = () => c.send({ t: "next" });
-    } else if (ph === "learn") {
-      const step = Math.max(10, Math.floor((v.learnMs / 1000) / v.cards.length));
-      view(`<div class="wrap wide" style="--accent:var(--green)">${header(homeBtn)}
-        ${liveHead(v, code, "Le Fil de l'araignée : à retenir", "var(--green)", `<span data-until="${v.endsAt}">${fmt(secsLeft(v.endsAt))}</span>`)}
-        <div id="br" style="display:flex;flex-direction:column;gap:14px;max-width:1000px;width:100%;margin:0 auto"></div>
-        <p class="muted" style="text-align:center">Les fiches défilent toutes les ${step} secondes. Chacun peut aussi les parcourir sur son téléphone.</p>
-        <div class="row" style="max-width:820px"><button class="btn primary big" id="nx">Lancer le QCM maintenant</button><button class="btn big" id="stop">Terminer la manche</button></div>
-        ${footer}</div>`);
-      const br = browser(document.getElementById("br"), v.cards, { big: true });
-      hostAuto = setInterval(() => br.next(), step * 1000);
-      document.getElementById("nx").onclick = () => c.send({ t: "next" });
-      document.getElementById("stop").onclick = () => c.send({ t: "stop" });
     } else if (ph === "countdown" || ph === "quiz") {
       const timer = ph === "countdown" ? `Départ <span data-count="${v.startAt}">${Math.max(1, Math.ceil(secsLeft(v.startAt)))}</span>` : `<span data-until="${v.endsAt}">${fmt(secsLeft(v.endsAt))}</span>`;
       view(`<div class="wrap wide" style="--accent:var(--green)">${header(homeBtn)}
-        ${liveHead(v, code, "Le Fil de l'araignée : QCM", "var(--green)", timer)}
-        <p class="muted">Classement à la plus longue série de bonnes réponses d'affilée.</p>
+        ${liveHead(v, code, "Le Fil de l'araignée", "var(--green)", timer)}
+        <p class="muted">Sur vos téléphones : devinez qui se cache derrière chaque lien insolite. Classement à la plus longue série de bonnes réponses d'affilée.</p>
         <div class="board" id="board"></div>
         <button class="btn" id="stop" style="align-self:flex-start">Terminer la manche</button>
         ${footer}</div>`);
@@ -766,64 +757,120 @@ ${footer}</div>`);
     }
   }
 
-  /* ---------- Entraînement seul ---------- */
-  const soloKey = (S) => `toile:best:${S.lv}:${S.th}:${S.n}`;
-  function soloSetup() {
+  /* ---------- Jeu en solo ---------- */
+  const lvGet = (k) => Math.min(3, Math.max(0, +store.get(k, "1") || 0));
+  function soloHome() {
     leave();
     setUrl("solo");
-    const S = { th: store.get("toile:th", "mix"), n: +store.get("toile:n", "10") || 10, lv: Math.min(3, Math.max(0, +store.get("toile:lv", "1") || 0)) };
+    view(`<div class="wrap narrow">${header(homeBtn)}
+      <h2 class="hello">Jouer seul</h2>
+      <div class="games" style="grid-template-columns:minmax(0,1fr)">
+        <button class="game" style="--c:var(--violet)" id="sr"><h3>Le Relou</h3><p>Relie un mot de départ à un mot d'IMRT à retenir, lien par lien.</p><span class="go">Jouer</span></button>
+        <button class="game" style="--c:var(--green)" id="sf"><h3>Le Fil de l'araignée</h3><p>Devine la notion cachée derrière chaque lien insolite.</p><span class="go">Jouer</span></button>
+      </div>${footer}</div>`);
+    document.getElementById("sr").onclick = soloRelouSetup;
+    document.getElementById("sf").onclick = soloFilSetup;
+  }
+
+  /* Le Relou en solo */
+  const relouHist = [];
+  function soloRelouSetup() {
+    leave();
+    setUrl("solo=relou");
+    const S = { lv: lvGet("toile:rlv"), th: store.get("toile:rth", "all") };
+    view(`<div class="wrap narrow">${header(homeBtn)}
+      <h2 class="hello">Le Relou en solo</h2>
+      <p class="muted">Un mot de départ tiré au hasard, un mot d'IMRT à retenir : relie-les lien par lien, chaque lien devant faire penser au suivant.</p>
+      <div class="setrow"><h3>Niveau</h3>${levelHtml("slv", S.lv, "var(--violet)")}<p class="muted small" id="slr">${esc(RELOU_LV[S.lv].rule)}</p></div>
+      <div class="setrow"><h3>Thème du mot à retenir</h3>${segHtml("sth", THEMES_RELOU, S.th)}</div>
+      <button class="btn primary big" id="go" style="--accent:var(--violet)">Commencer</button>
+      ${footer}</div>`);
+    bindLevels("slv", (l) => { S.lv = l; store.set("toile:rlv", String(l)); document.getElementById("slr").textContent = RELOU_LV[l].rule; });
+    bindSeg("sth", (k) => { S.th = k; store.set("toile:rth", k); });
+    document.getElementById("go").onclick = () => soloRelouPlay(S);
+  }
+  function soloRelouPlay(S, keep) {
+    const L = RELOU_LV[S.lv];
+    const used = new Set(relouHist.map((r) => r.target.m));
+    const target = keep && keep.target ? keep.target : pickTarget(S.th, S.lv, used, null);
+    const start = keep && keep.start ? keep.start : anyOf(D.departs);
+    const t0 = Date.now();
+    view(`<div class="wrap narrow">${header(homeBtn)}
+      <div class="badge" style="align-self:flex-start">Le Relou · ${LEVELS[S.lv]} · en solo</div>
+      <div id="cb"></div>
+      <div class="hud"><span>Chrono <b data-since="${t0}">0:00</b></span><span>Défi : moins de ${fmt(L.dur)}</span></div>
+      <div class="row"><button class="btn" id="ns">Autre mot de départ</button><button class="btn" id="nt">Autre mot à retenir</button></div>
+      ${footer}</div>`);
+    builder = chainBuilder(document.getElementById("cb"), {
+      start, target, hideDef: L.hide, max: L.links,
+      onSubmit(steps) { soloRelouDone(S, { start, target, steps, ms: Date.now() - t0 }); },
+    });
+    document.getElementById("ns").onclick = () => soloRelouPlay(S, { target });
+    document.getElementById("nt").onclick = () => soloRelouPlay(S, { start });
+  }
+  function soloRelouDone(S, r) {
+    builder = null;
+    const L = RELOU_LV[S.lv], inTime = r.ms <= L.dur * 1000;
+    relouHist.unshift(r);
+    store.set("toile:relou:n", String(+store.get("toile:relou:n", "0") + 1));
+    if (inTime) Sfx.win(); else Sfx.ok();
+    view(`<div class="wrap narrow">${header(homeBtn)}
+      <div class="badge" style="align-self:flex-start">Le Relou · ${LEVELS[S.lv]} · en solo</div>
+      <h2 class="hello">Chaîne validée !</h2>
+      ${chainHtml(r.start, r.steps, r.target.m)}
+      <div class="note">${r.steps.length} lien${r.steps.length > 1 ? "s" : ""} en ${fmt(r.ms / 1000)} · ${inTime ? `défi réussi, moins de ${fmt(L.dur)}` : `au-delà du temps du niveau (${fmt(L.dur)})`}</div>
+      ${targetHtml(r.target, false)}
+      <div class="row"><button class="btn primary big" id="again" style="--accent:var(--violet)">Nouvelle chaîne</button><button class="btn big" id="lvl">Changer de niveau</button></div>
+      ${relouHist.length > 1 ? `<div class="panel"><h2>Tes chaînes de la séance</h2><div class="hist">${relouHist.slice(1, 11).map((h) => chainHtml(h.start, h.steps, h.target.m)).join("")}</div></div>` : ""}
+      <p class="muted small">Chaînes validées sur cet appareil : ${store.get("toile:relou:n", "1")}</p>
+      ${footer}</div>`);
+    document.getElementById("again").onclick = () => soloRelouPlay(S);
+    document.getElementById("lvl").onclick = soloRelouSetup;
+  }
+
+  /* Le Fil de l'araignée en solo */
+  const filKey = (S) => `toile:fil:best:${S.lv}:${S.th}`;
+  const soloSeen = new Set();
+  function soloFilSetup() {
+    leave();
+    setUrl("solo=fil");
+    const S = { lv: lvGet("toile:flv"), th: store.get("toile:fth", "mix") };
+    if (!THEMES_FIL.some(([k]) => k === S.th)) S.th = "mix";
     view(`<div class="wrap narrow">${header(homeBtn)}
       <h2 class="hello">Le Fil de l'araignée en solo</h2>
-      <p class="muted">Apprends les fiches à ton rythme, puis réponds au QCM. Ton but : la plus longue série de bonnes réponses d'affilée.</p>
+      <p class="muted">${SOLO_FIL_COUNT} énigmes : à chaque fois, un lien insolite, et tu devines qui se cache derrière. Ton but : la plus longue série de bonnes réponses d'affilée.</p>
       <div class="setrow"><h3>Niveau</h3>${levelHtml("slv", S.lv, "var(--green)")}<p class="muted small" id="slr">${esc(FIL_LV[S.lv].rule)}</p></div>
       <div class="setrow"><h3>Thème</h3>${segHtml("sth", THEMES_FIL, S.th)}</div>
-      <div class="setrow"><h3>Nombre de fiches</h3>${segHtml("sn", [[6, "6 fiches"], [10, "10 fiches"], [15, "15 fiches"]], S.n)}</div>
       <div class="note" id="rec"></div>
       <button class="btn primary big" id="go" style="--accent:var(--green)">Commencer</button>
       ${footer}</div>`);
-    const rec = () => { const b = +store.get(soloKey(S), "0"); document.getElementById("rec").textContent = b ? `Ton record ici : série de ${b}` : "Pas encore de record ici."; };
-    bindLevels("slv", (l) => {
-      S.lv = l; S.n = FIL_LV[l].n;
-      store.set("toile:lv", String(l)); store.set("toile:n", String(S.n));
-      app.querySelectorAll("#sn button").forEach((x) => x.classList.toggle("on", +x.dataset.k === S.n));
-      document.getElementById("slr").textContent = FIL_LV[l].rule;
-      rec();
-    });
-    bindSeg("sth", (k) => { S.th = k; store.set("toile:th", k); rec(); });
-    bindSeg("sn", (k) => { S.n = +k; store.set("toile:n", k); rec(); });
+    const rec = () => { const b = +store.get(filKey(S), "0"); document.getElementById("rec").textContent = b ? `Ton record ici : fil de ${b}` : "Pas encore de record ici."; };
+    bindLevels("slv", (l) => { S.lv = l; store.set("toile:flv", String(l)); document.getElementById("slr").textContent = FIL_LV[l].rule; rec(); });
+    bindSeg("sth", (k) => { S.th = k; store.set("toile:fth", k); rec(); });
     rec();
-    document.getElementById("go").onclick = () => {
-      const idx = D.fil.map((c, i) => i).filter((i) => S.th === "mix" || D.fil[i].th === S.th);
-      soloLearn(S, byLevel(idx, S.lv, (i) => D.fil[i].l).slice(0, S.n));
-    };
+    document.getElementById("go").onclick = () => soloFilPlay(S);
   }
-  function soloLearn(S, cards) {
-    view(`<div class="wrap narrow">${header(homeBtn)}
-      <div class="badge" style="align-self:flex-start">${LEVELS[S.lv]} · ${cards.length} fiches à retenir</div>
-      <div id="br" style="display:flex;flex-direction:column;gap:12px"></div>
-      <button class="btn primary big" id="go" style="--accent:var(--green)">Je suis prêt : place au QCM</button>
-      ${footer}</div>`);
-    browser(document.getElementById("br"), cards, {});
-    document.getElementById("go").onclick = () => soloQuiz(S, cards);
-  }
-  function soloQuiz(S, cards) {
+  function soloFilPlay(S) {
+    const cards = pickEnigmes(S.th, S.lv, soloSeen, SOLO_FIL_COUNT);
+    cards.forEach((i) => soloSeen.add(i));
     view(`<div class="wrap narrow" style="flex:1">${header(homeBtn)}<div id="stage" style="display:flex;flex-direction:column;gap:14px;flex:1"></div></div>`);
     quiz = runQuiz(document.getElementById("stage"), buildQuestions(cards, Math.floor(Math.random() * 2147483647), FIL_LV[S.lv].nopt), {
       qsec: FIL_LV[S.lv].qsec,
       onReport() {},
       onEnd(st) {
         quiz = null;
-        const k = soloKey(S), old = +store.get(k, "0"), rec = st.best > old;
+        const k = filKey(S), old = +store.get(k, "0"), rec = st.best > old;
         if (rec) { store.set(k, String(st.best)); Sfx.win(); }
         view(`<div class="wrap narrow">${header(homeBtn)}<div class="center">
           <div class="badge">Le Fil de l'araignée · ${LEVELS[S.lv]}</div>
           <div class="resultN">${st.best}</div><div style="font-weight:700">bonne${st.best > 1 ? "s" : ""} réponse${st.best > 1 ? "s" : ""} d'affilée</div>
-          <div class="muted">${st.good} bonnes réponses sur ${st.n}</div>
-          <div class="note">${rec ? "Nouveau record !" : old ? `Ton record : série de ${old}` : ""}</div>
-          <div class="row" style="width:100%"><button class="btn primary big" id="again" style="--accent:var(--green)">Revoir les fiches et rejouer</button><button class="btn big" id="new">Nouvelles fiches</button></div>
+          ${threadHtml(st.best)}
+          <div class="muted">${st.good} énigme${st.good > 1 ? "s" : ""} trouvée${st.good > 1 ? "s" : ""} sur ${st.n}</div>
+          <div class="note">${rec ? "Nouveau record !" : old ? `Ton record : fil de ${old}` : ""}</div>
+          <div class="row" style="width:100%"><button class="btn primary big" id="again" style="--accent:var(--green)">Nouvelles énigmes</button><button class="btn big" id="lvl">Changer de niveau</button></div>
         </div>${footer}</div>`);
-        document.getElementById("again").onclick = () => soloLearn(S, cards);
-        document.getElementById("new").onclick = soloSetup;
+        document.getElementById("again").onclick = () => soloFilPlay(S);
+        document.getElementById("lvl").onclick = soloFilSetup;
       },
     });
   }
@@ -863,6 +910,8 @@ ${footer}</div>`);
   const salle = cleanCode(qs.get("salle") || ""), animer = cleanCode(qs.get("animer") || "");
   if (animer.length === 5) openHost(animer);
   else if (salle.length === 5) joinForm(salle);
-  else if (qs.has("solo")) soloSetup();
+  else if (qs.get("solo") === "relou") soloRelouSetup();
+  else if (qs.get("solo") === "fil") soloFilSetup();
+  else if (qs.has("solo")) soloHome();
   else home();
 })();

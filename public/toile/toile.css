@@ -20,12 +20,6 @@
 .pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:14px}
 .pair .rr{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
 
-/* Saisie des liens */
-.links{display:flex;flex-direction:column;gap:8px}
-.lk{display:grid;grid-template-columns:34px minmax(0,1fr) 44px;gap:8px;align-items:center}
-.lk .n{color:var(--dim);font-weight:800;text-align:center}
-.lk .field{min-height:50px;font-size:18px}
-.lk button{height:44px;border-radius:12px;background:var(--navy2);border:2px solid var(--line);color:var(--dim);font-size:20px}
 .down{display:flex;justify-content:center;color:var(--dim);font-weight:800;line-height:1}
 
 .dots{display:flex;gap:10px;justify-content:center}
@@ -47,25 +41,7 @@
 .vhost.win{border-color:#ffd35c;background:#2a3170}
 .vhost .vn{font-weight:800;color:var(--amber);font-size:20px;white-space:nowrap}
 
-/* Fiches du Fil de l'araignée */
-.fiche{background:var(--panel);border:2px solid var(--accent);border-radius:20px;padding:20px;display:flex;flex-direction:column;gap:12px;min-width:0}
-.fiche .th{font-size:14px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:.08em}
-.fiche h3{font-size:clamp(28px,4.5vw,46px);line-height:1.1}
-.fiche .d{font-size:clamp(17px,2.2vw,22px);color:var(--fg)}
-.fiche ul{list-style:none;padding:0;display:flex;flex-direction:column;gap:10px}
-.fiche li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;align-items:start;font-size:clamp(16px,2vw,21px);color:var(--dim);line-height:1.4}
-.fiche li svg{width:26px;height:26px;margin-top:2px}
-.fiche.big h3{font-size:clamp(36px,5vw,60px)}
-.fiche.big .d{font-size:clamp(20px,2.4vw,28px)}
-.fiche.big li{font-size:clamp(18px,2.2vw,26px)}
-.nav{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.nav .btn{min-width:110px}
-.nav .pos{font-weight:700;color:var(--dim);font-variant-numeric:tabular-nums}
-
 .hud .st{color:var(--green)}
-.fb{min-height:54px;border-radius:12px;padding:10px 14px;font-weight:700;text-align:center;display:flex;align-items:center;justify-content:center}
-.fb.ok{background:#14513f;color:#d6ffef}
-.fb.ko{background:#5a1a30;color:#ffe1e8}
 .opts.one{grid-template-columns:minmax(0,1fr)}
 .opts.one .opt{min-height:60px;text-align:left;padding:12px 16px}
 
@@ -75,8 +51,53 @@
 .seg button{padding:10px 16px;border-radius:12px;border:2px solid var(--line);background:var(--navy2);font-weight:700;min-height:48px}
 .seg button.on{background:var(--accent);border-color:var(--accent);color:#07103a}
 
+/* Saisie d'une chaîne du Relou */
+.builder{display:flex;flex-direction:column;gap:10px;min-width:0}
+.blinks{display:flex;flex-direction:column;gap:10px}
+.blink{display:grid;grid-template-columns:36px minmax(0,1fr) 44px;gap:8px;align-items:center;background:var(--panel2);border:2px solid var(--violet);border-radius:16px;padding:8px 10px}
+.blink.new{animation:pop .25s ease}
+.blink .n{width:30px;height:30px;border-radius:50%;background:var(--violet);color:#120b33;font-weight:800;display:flex;align-items:center;justify-content:center}
+.blink .t{font-weight:700;font-size:19px;overflow-wrap:anywhere}
+.blink button{height:40px;border-radius:12px;background:var(--navy2);border:2px solid var(--line);color:var(--dim);font-size:20px}
+.badd[hidden]{display:none}
+.badd{display:flex;flex-direction:column;gap:8px;background:var(--panel);border:2px dashed var(--line);border-radius:var(--r);padding:12px}
+.bq{font-weight:700;color:var(--dim)}
+.brow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.brow .field{min-height:52px;font-size:18px}
+.brow .add{background:var(--violet);border-color:var(--violet);color:#120b33;white-space:nowrap}
+.hist{display:flex;flex-direction:column;gap:12px}
+.game .go{align-self:flex-start;margin-top:4px;font-weight:800;color:var(--c)}
+
+/* Énigmes du Fil de l'araignée */
+.enigme{background:var(--panel);border:2px solid var(--accent);border-radius:20px;padding:18px 18px 20px;display:flex;flex-direction:column;gap:10px;position:relative;min-width:0}
+.enigme .who{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-weight:800;color:var(--accent);text-transform:uppercase;letter-spacing:.06em;font-size:14px}
+.enigme .who .th{color:var(--dim);font-weight:700}
+.enigme .clue{font-size:clamp(19px,2.6vw,24px);font-weight:700;line-height:1.35}
+.reveal{border-radius:var(--r);padding:14px 16px;display:flex;flex-direction:column;gap:8px;animation:pop .25s ease}
+.reveal.ok{background:#14513f;color:#d6ffef}
+.reveal.ko{background:#5a1a30;color:#ffe1e8}
+.reveal .verdict{font-size:22px;font-weight:800}
+.reveal .verdict span{font-size:16px;font-weight:700;opacity:.9}
+.reveal .ans{font-size:18px}
+.reveal p{line-height:1.45}
+.reveal .btn{align-self:flex-start;margin-top:4px}
+.thread{position:relative;display:flex;align-items:flex-start;gap:4px;min-height:34px;padding-left:4px;color:var(--green);overflow:hidden}
+.thread .line{position:absolute;left:0;right:0;top:4px;height:2px;background:linear-gradient(90deg,var(--green),transparent)}
+.thread .kn svg{width:24px;height:30px;display:block}
+.thread .more{font-weight:800;align-self:center;margin-left:4px}
+.thread.grow .kn:last-of-type{animation:drop .35s ease}
+.thread.snap{animation:shake .4s ease}
+.thread.snap .line{background:linear-gradient(90deg,var(--red,#ff5a7a),transparent)}
+@keyframes pop{from{transform:scale(.96);opacity:0}to{transform:none;opacity:1}}
+@keyframes drop{from{transform:translateY(-14px);opacity:0}to{transform:none;opacity:1}}
+@keyframes shake{0%,100%{transform:none}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+@media (prefers-reduced-motion:reduce){.blink.new,.reveal,.thread.grow .kn:last-of-type,.thread.snap{animation:none}}
+
 @media (max-width:820px){
   .pair{grid-template-columns:minmax(0,1fr)}
   .vhost{grid-template-columns:44px minmax(0,1fr)}
   .vhost .vn,.vhost .x{grid-column:2}
+}
+@media (max-width:420px){
+  .brow{grid-template-columns:minmax(0,1fr)}
 }
