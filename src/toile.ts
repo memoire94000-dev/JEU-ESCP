@@ -29,7 +29,7 @@ interface S {
   phase: Phase; round: number; game: "relou" | "fil" | ""; level: number;
   endsAt: number; startAt: number;
   players: Record<string, Player>;
-  target: { m: string; d: string; th: string } | null; start: string; maxLinks: number; hideDef: boolean;
+  target: { m: string; d: string; i: string; th: string } | null; start: string; maxLinks: number; hideDef: boolean;
   chains: Record<string, Chain>; finals: string[]; votes: Record<string, string>;
   th: string; cards: number[]; seed: number; learnMs: number; quizMs: number; nopt: number; qsec: number;
   scores: Record<string, Score>;
@@ -130,7 +130,7 @@ export class ToileSalon {
           Object.assign(s, {
             game: "relou", phase: "write", round: s.round + 1, startAt: now, endsAt: now + num(m.dur, 30, 600) * 1000,
             level: num(m.level, 0, 3), maxLinks: num(m.maxLinks, 1, MAX_STEPS), hideDef: !!m.hideDef,
-            target: { m: tm, d: td, th: cleanText(target.th, 8) }, start: st, chains: {}, finals: [], votes: {},
+            target: { m: tm, d: td, i: cleanText(target.i, 360), th: cleanText(target.th, 8) }, start: st, chains: {}, finals: [], votes: {},
           });
         } else if (m.game === "fil") {
           /* Pas de phase d'apprentissage : compte à rebours, puis les énigmes dans l'ordre choisi par l'animateur */
@@ -331,7 +331,7 @@ export class ToileSalon {
     if (live) v.level = s.level;
     if (s.game === "relou" && live && s.target) {
       const hide = s.hideDef && s.phase === "write";
-      v.target = hide ? { m: s.target.m, d: "", th: s.target.th } : s.target;
+      v.target = hide ? { m: s.target.m, d: "", i: "", th: s.target.th } : s.target;
       v.start = s.start; v.nFinal = s.finals.length; v.maxLinks = s.maxLinks; v.hideDef = hide;
     }
     if (s.game === "fil" && live) { v.th = s.th; v.cards = s.cards; v.seed = s.seed; v.quizMs = s.quizMs; v.learnMs = s.learnMs; v.nopt = s.nopt; v.qsec = s.qsec; }

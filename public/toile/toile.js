@@ -454,7 +454,7 @@
         say(`<div class="badge">Le Relou · ${LEVELS[v.level]} · résultats</div>
           ${mine ? `<div class="resultN">${ordinal(mine.rank)}</div><div style="font-weight:700">${esc(mine.label)}</div><div class="muted">+${mine.points} points au classement général</div>` : `<h2 class="hello">Vote terminé</h2>`}
           ${win.length ? `<div class="panel" style="width:100%;text-align:left"><h2>Chaîne gagnante${win.length > 1 ? "s" : ""}</h2>${win.map((r) => `<div class="who muted small">${esc(r.pseudo)} · ${esc(r.label)}</div>${chainHtml(v.start, r.steps, v.target.m)}`).join("")}</div>` : ""}
-          <div class="target" style="width:100%;text-align:left"><div class="lbl">Mot à retenir</div><div class="m">${esc(v.target.m)}</div><div class="d">${esc(v.target.d)}</div></div>
+          <div style="width:100%;text-align:left">${targetHtml(v.target, false)}</div>
           <div class="muted">Prochaine manche bientôt.</div>`);
       } else {
         say(`<div class="badge">Le Fil de l'araignée · ${LEVELS[v.level]} · résultats</div>
@@ -566,7 +566,8 @@
       b.onclick = () => { app.querySelectorAll(`#${id} button`).forEach((x) => x.classList.toggle("on", x === b)); fn(+b.dataset.l); };
     });
   }
-  const targetHtml = (t, hidden) => `<div class="target"><div class="lbl">Mot à retenir</div><div class="m">${esc(t.m)}</div><div class="d">${hidden ? "Mode Pro : la définition reste cachée jusqu'au vote." : esc(t.d)}</div></div>`;
+  const infoHtml = (t) => (t.i ? `<div class="info"><b>Le saviez-vous ?</b> ${esc(t.i)}</div>` : "");
+  const targetHtml = (t, hidden, extra) => `<div class="target"><div class="lbl">Mot à retenir</div><div class="m">${esc(t.m)}</div><div class="d">${hidden ? "Mode Pro : la définition reste cachée jusqu'au vote." : esc(t.d)}</div>${hidden ? "" : infoHtml(t)}${extra || ""}</div>`;
   function bindSeg(id, fn) {
     app.querySelectorAll(`#${id} button`).forEach((b) => {
       b.onclick = () => { app.querySelectorAll(`#${id} button`).forEach((x) => x.classList.toggle("on", x === b)); fn(b.dataset.k); };
@@ -609,7 +610,7 @@
             <div class="setrow"><h3>Thème du mot à retenir</h3>${segHtml("sth", THEMES_RELOU, H.th)}</div>
             <div class="pair">
               <div class="startw"><div class="lbl">Mot de départ</div><div class="m">${esc(H.start)}</div><div class="rr"><button class="link" id="rs">Autre mot de départ</button></div></div>
-              <div class="target"><div class="lbl">Mot à retenir</div><div class="m">${esc(H.target.m)}</div><div class="d">${esc(H.target.d)}</div><div class="rr"><button class="link" id="rt">Autre mot à retenir</button></div></div>
+              ${targetHtml(H.target, false, `<div class="rr"><button class="link" id="rt">Autre mot à retenir</button></div>`)}
             </div>
             <div class="setrow"><h3>Temps pour écrire les chaînes</h3>${segHtml("sdur", [[60, "1 min"], [90, "1 min 30"], [120, "2 min"], [180, "3 min"], [300, "5 min"]], H.dur)}</div>
             <button class="btn primary big" id="go" style="--accent:var(--violet)">Lancer le Relou</button>`;
@@ -690,7 +691,7 @@
           <div class="live-head"><h2 style="font-size:clamp(30px,4vw,48px)">Le Relou · ${LEVELS[v.level]} : résultats</h2><button class="btn primary big" id="nxt">Manche suivante</button></div>
           <div class="vgrid">${last.length ? last.map((r) => `<div class="vhost ${r.rank === 1 && r.votes > 0 ? "win" : ""}"><span class="let">${r.rank}</span><div style="display:flex;flex-direction:column;gap:6px;min-width:0"><div style="font-weight:800">${esc(r.pseudo)}</div>${chainHtml(v.start, r.steps, v.target.m)}</div><span class="vn">${esc(r.label)}</span></div>`).join("") : `<div class="panel"><span class="empty">Aucune chaîne n'a été envoyée.</span></div>`}</div>
           <div class="host" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))">
-            <div class="target"><div class="lbl">Mot à retenir</div><div class="m">${esc(v.target.m)}</div><div class="d">${esc(v.target.d)}</div></div>
+            ${targetHtml(v.target, false)}
             ${generalTable(v)}
           </div>
 ${footer}</div>`);

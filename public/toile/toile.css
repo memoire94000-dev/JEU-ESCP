@@ -14,6 +14,8 @@
 .target .lbl{font-size:14px;font-weight:700;color:var(--green);text-transform:uppercase;letter-spacing:.08em}
 .target .m{font-size:clamp(26px,4vw,44px);font-weight:800;line-height:1.1}
 .target .d{color:var(--dim);font-size:17px}
+.target .info{margin-top:6px;padding:10px 12px;border-radius:12px;background:rgba(70,227,168,.12);font-size:16px;line-height:1.45}
+.target .info b{color:var(--green)}
 .startw{background:var(--panel);border:2px solid var(--violet);border-radius:var(--r);padding:16px 18px;display:flex;flex-direction:column;gap:6px;min-width:0}
 .startw .lbl{font-size:14px;font-weight:700;color:var(--violet);text-transform:uppercase;letter-spacing:.08em}
 .startw .m{font-size:clamp(26px,4vw,44px);font-weight:800;line-height:1.1}
